@@ -1,10 +1,12 @@
 """
-Meta Ads x Website Funnel - Streamlit dashboard (สำหรับผู้บริหาร)
+Meta Ads x Website Funnel - Streamlit dashboard สำหรับผู้บริหาร
 
 อ่านข้อมูลจากแท็บ Ads_x_Funnel ในชีตรายงาน (ที่ Apps Script อัปเดตทุกวัน)
 รัน:  streamlit run app.py
 """
+import base64
 from datetime import timedelta
+from pathlib import Path
 from urllib.parse import quote
 
 import pandas as pd
@@ -12,7 +14,135 @@ import plotly.graph_objects as go
 import streamlit as st
 
 # ---------------- ตั้งค่า ----------------
-# ID ของ "ชีตรายงานใหม่" (ไม่ใช่ชีต NS Quiz Leads) ดูได้จาก URL: /spreadsheets/d/<ID>/edit
+TAB = "Ads_x_Funnel"
+
+# ภาษาเริ่มต้น: "EN" หรือ "TH" (ผู้ชมสลับได้ที่แถบซ้าย)
+DEFAULT_LANG = "EN"
+
+# ชื่อของแต่ละ step (step ใหม่ที่ไม่มีในนี้จะแสดงชื่อเดิม)
+STEP_LABELS = {
+    "EN": {"visit": "Site visits", "start": "Quiz starts", "answered": "Quiz answers",
+           "complete": "Quiz completes", "lead": "Leads"},
+    "TH": {"visit": "เข้าเว็บ", "start": "เริ่มทำ Quiz", "answered": "ตอบ Quiz",
+           "complete": "ทำ Quiz เสร็จ", "lead": "ฝากข้อมูล"},
+}
+
+TEXT = {
+    "EN": dict(
+        filters="Filters", view="View", daily="Daily", monthly="Monthly", range="Date range",
+        campaign="Campaign", all_camp="All campaigns", refresh="Refresh data",
+        updated="Data through {d} · auto-refreshes every 15 min",
+        title="Meta Ads Performance Report", compare="vs. previous {n} days",
+        same="No change", up="Up", down="Down", no_prev="No prior-period data",
+        spend="Ad spend", clicks="Ad clicks", thb="THB", ppl="", cost_per="Cost per {r}",
+        trend="{v} trend", spend_per="Spend per {u} (THB)", res_per="{r} per {u}",
+        cpa_title="Cost per {r} (THB)", lower="Lower is better · gaps = no {r} that {u}",
+        day="day", month="month", sec_funnel="Funnel & ad efficiency",
+        funnel_title="From ad click to each step", funnel_note="% = share of ad clicks",
+        by_ad="Cost per {r} by ad", top_best="Top = most efficient",
+        no_res="Ads with spend but no {r} yet: ", sec_detail="Detailed figures",
+        see_period="{v} figures", see_ad="Figures by ad", col_period_d="Date", col_period_m="Month",
+        col_spend="Spend (THB)", col_cpa="Cost per person", col_camp="Campaign", col_ad="Ad",
+        hover_cost="Cost {y} THB/person", hover_spend="Spend {s} THB",
+        source="Source: Meta Ads (spend, ad clicks) and website tracking "
+               "(people per step, unique per day)",
+        result="Result", unknown="(unnamed)",
+    ),
+    "TH": dict(
+        filters="ตัวกรอง", view="ดูแบบ", daily="รายวัน", monthly="รายเดือน", range="ช่วงวันที่",
+        campaign="แคมเปญ", all_camp="ทุกแคมเปญ", refresh="โหลดข้อมูลล่าสุด",
+        updated="ข้อมูลถึง {d} · อัปเดตอัตโนมัติทุก 15 นาที",
+        title="รายงานผลโฆษณา Meta", compare="เทียบกับ {n} วันก่อนหน้า",
+        same="เท่าเดิม", up="เพิ่มขึ้น", down="ลดลง", no_prev="ไม่มีข้อมูลช่วงก่อน",
+        spend="ใช้เงินไป", clicks="คนกดแอด", thb="บาท", ppl="คน", cost_per="ต้นทุนต่อคน{r}",
+        trend="แนวโน้ม{v}", spend_per="ใช้เงินต่อ{u} (บาท)", res_per="คน{r}ต่อ{u}",
+        cpa_title="ต้นทุนต่อคน{r} (บาท)", lower="ยิ่งต่ำยิ่งดี · จุดที่หายไป = {u}นั้นยังไม่มีคน{r}",
+        day="วัน", month="เดือน", sec_funnel="Funnel และความคุ้มค่าของแต่ละแอด",
+        funnel_title="จากคนกดแอด เหลือกี่คนในแต่ละขั้น", funnel_note="% = เทียบกับจำนวนคนกดแอด",
+        by_ad="ต้นทุนต่อคน{r} แยกตามแอด", top_best="บนสุด = คุ้มที่สุด",
+        no_res="แอดที่ใช้เงินแต่ยังไม่มีคน{r}: ", sec_detail="ตัวเลขละเอียด",
+        see_period="ดูตัวเลข{v}", see_ad="ดูตัวเลขแยกตามแอด", col_period_d="วันที่", col_period_m="เดือน",
+        col_spend="ใช้เงิน (บาท)", col_cpa="ต้นทุนต่อคน", col_camp="แคมเปญ", col_ad="แอด",
+        hover_cost="ต้นทุน {y} บาท/คน", hover_spend="ใช้เงิน {s} บาท",
+        source="ที่มา: Meta Ads (ใช้เงิน, คนกดแอด) และระบบเก็บข้อมูลบนเว็บ "
+               "(จำนวนคนแต่ละขั้น นับคนไม่ซ้ำต่อวัน)",
+        result="ผลลัพธ์", unknown="(ไม่ทราบชื่อ)",
+    ),
+}
+MONTHS = {
+    "EN": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    "TH": ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."],
+}
+
+# สีตามแบรนด์ Chana Consultant (navy) + เทา
+BLUE = "#0E4C81"        # navy หลัก
+BLUE_LIGHT = "#A9C1DA"  # navy อ่อน
+NAVY_DARK = "#0A1F3D"
+INK = "#1A1A1A"
+MUTED = "#6B7280"
+GRID = "#E9EDF2"
+GOOD = "#008a17"
+BAD = "#d63b3c"
+
+st.set_page_config(page_title="Ads Report · Chana Consultant", layout="wide")
+
+
+def logo_data_uri(color="#FFFFFF"):
+    """โหลด logo.svg แล้วเปลี่ยนสีเป็นสีขาวสำหรับพื้น navy"""
+    f = Path(__file__).with_name("logo.svg")
+    if not f.exists():
+        return None
+    svg = f.read_text(encoding="utf-8").replace("#00274E", color)
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode()).decode()
+
+
+LOGO = logo_data_uri()
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sarabun:wght@300;400;500;600;700&family=Libre+Caslon+Display&display=swap');
+html, body, [class*="css"], .stMarkdown, .stDataFrame, button, input, label, p, div {
+  font-family: 'Inter', 'Sarabun', sans-serif;
+}
+.stApp { background: #F7F9FC; }
+.block-container { padding-top: 3.5rem; max-width: 1200px; }
+[data-testid="stHeader"] { background: transparent; height: 0; }
+[data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #E2E8F0; }
+[data-testid="stSidebar"] h3 { font-size: .85rem !important;
+  color: #0E4C81 !important; font-weight: 700 !important; }
+h3 { font-weight: 600 !important; font-size: 1rem !important; color: #1A1A1A !important; }
+
+.hero { background: linear-gradient(120deg, #0A1F3D 0%, #0E4C81 100%); border-radius: 6px;
+  padding: 26px 30px 24px; margin-bottom: 18px; color: #fff; }
+.hero .brand { font-family: 'Libre Caslon Display', Georgia, serif; font-size: 1.05rem; letter-spacing: .12em; }
+.hero .logo { height: 44px; display: block; margin-bottom: 4px; }
+.hero .brand small { display:block; font-family:'Inter',sans-serif; font-size:.55rem; letter-spacing:.42em; opacity:.8; margin-top:-2px; }
+.hero h1 { color:#fff !important; font-weight: 700 !important; font-size: 1.9rem !important; margin: 14px 0 4px !important;
+  padding: 0 !important; font-family: 'Inter','Sarabun',sans-serif !important; }
+.hero .eyebrow { font-size: .72rem; letter-spacing: .16em; text-transform: uppercase; opacity: .85; font-weight: 600; }
+.hero .range { font-size: .9rem; opacity: .85; margin-top: 2px; }
+
+.kpi { background:#fff; border: 1px solid #E2E8F0; border-top: 3px solid #0E4C81; border-radius: 4px;
+  padding: 14px 16px; height: 100%; }
+.kpi .lbl { color: #374151; font-size: .78rem; font-weight: 600; letter-spacing: .02em; }
+.kpi .val { color: #0A1F3D; font-size: 1.8rem; font-weight: 700; line-height: 1.3; }
+.kpi .unit { color: #6B7280; font-size: .85rem; font-weight: 400; margin-left: 4px; }
+.kpi .dl { font-size: .78rem; color: #6B7280; margin-top: 2px; }
+.kpi .up { color: #008a17; } .kpi .down { color: #c62828; }
+
+.sec { font-size: .85rem; color: #0E4C81;
+  font-weight: 700; margin: 26px 0 4px; border-bottom: 1px solid #E2E8F0; padding-bottom: 6px; }
+.note { color: #6B7280; font-size: .78rem; }
+[data-testid="stPlotlyChart"] { background:#fff; border:1px solid #E2E8F0; border-radius:4px; padding:6px; }
+[data-testid="stExpander"] { background:#fff; border-radius:4px; }
+.stButton > button { background:#0E4C81; color:#fff; border:none; border-radius:3px; font-weight:600;
+  font-size:.85rem; }
+.stButton > button:hover { background:#0A1F3D; color:#fff; }
+#MainMenu, footer, [data-testid="stToolbar"] { visibility: hidden; }
+</style>
+""", unsafe_allow_html=True)
+
+
 def _secret(key, default=None):
     try:
         return st.secrets[key]
@@ -21,33 +151,18 @@ def _secret(key, default=None):
 
 
 REPORT_SHEET_ID = _secret("REPORT_SHEET_ID", "ใส่_ID_ชีตรายงาน")
-TAB = "Ads_x_Funnel"
-
-# ชื่อภาษาไทยของแต่ละ step (step ใหม่ที่ไม่มีในนี้จะแสดงชื่อเดิม)
-STEP_LABELS = {
-    "visit": "เข้าเว็บ",
-    "start": "เริ่มทำ Quiz",
-    "answered": "ตอบ Quiz",
-    "complete": "ทำ Quiz เสร็จ",
-    "lead": "ฝากข้อมูล",
-}
-
-st.set_page_config(page_title="Ads Dashboard", page_icon="📊", layout="wide")
 
 
 # ---------------- โหลดข้อมูล ----------------
-@st.cache_data(ttl=900)  # cache 15 นาที
+@st.cache_data(ttl=900)  # รีเฟรชทุก 15 นาที
 def load_data() -> pd.DataFrame:
     sa = _secret("gcp_service_account")
     if sa:
-        # แบบปลอดภัย: ใช้ service account (ชีตไม่ต้องเปิดสาธารณะ)
-        import gspread
-
+        import gspread  # แบบปลอดภัย: service account
         gc = gspread.service_account_from_dict(dict(sa))
         rows = gc.open_by_key(REPORT_SHEET_ID).worksheet(TAB).get_all_values()
         df = pd.DataFrame(rows[1:], columns=rows[0])
-    else:
-        # แบบง่าย: ชีตต้องแชร์ "ทุกคนที่มีลิงก์ดูได้"
+    else:  # แบบง่าย: ชีตแชร์ "ทุกคนที่มีลิงก์ดูได้"
         url = (f"https://docs.google.com/spreadsheets/d/{REPORT_SHEET_ID}"
                f"/gviz/tq?tqx=out:csv&sheet={quote(TAB)}")
         df = pd.read_csv(url, dtype=str)
@@ -55,172 +170,244 @@ def load_data() -> pd.DataFrame:
     df.columns = [c.strip() for c in df.columns]
     df["date"] = pd.to_datetime(df["date"], errors="coerce")
     df = df.dropna(subset=["date"])
-    num_cols = ["spend", "impressions", "link_clicks"] + [c for c in df.columns if c.startswith("n_")]
-    for c in num_cols:
+    for c in ["spend", "impressions", "link_clicks"] + [c for c in df.columns if c.startswith("n_")]:
         df[c] = pd.to_numeric(df[c].astype(str).str.replace(",", ""), errors="coerce").fillna(0)
     for c in ["campaign_name", "ad_name"]:
-        df[c] = df[c].fillna("").replace("", "(ไม่ทราบชื่อ)")
+        df[c] = df[c].fillna("").replace("", "(unnamed)")
     return df
-
-
-def thb(x):
-    return f"฿{x:,.0f}"
-
-
-def safe_div(a, b):
-    return a / b if b else None
 
 
 try:
     df = load_data()
 except Exception as e:  # noqa: BLE001
-    st.error(f"โหลดข้อมูลไม่ได้: {e}")
-    st.info("เช็กว่าใส่ REPORT_SHEET_ID ถูกต้อง และชีตแชร์แบบ 'ทุกคนที่มีลิงก์ดูได้' "
-            "หรือตั้งค่า service account ใน secrets แล้ว")
+    st.error("Could not load data. Check REPORT_SHEET_ID and the sheet sharing settings.")
+    st.caption(str(e))
     st.stop()
 
 if df.empty:
-    st.warning("ยังไม่มีข้อมูลในแท็บ Ads_x_Funnel")
+    st.warning("No data yet.")
     st.stop()
 
+
+# ---------------- ภาษา + ตัวกรอง ----------------
+with st.sidebar:
+    lang = st.segmented_control("Language", ["EN", "TH"], default=DEFAULT_LANG,
+                                label_visibility="collapsed") or DEFAULT_LANG
+T = TEXT[lang]
+MON = MONTHS[lang]
+UNIT_P = f" {T['ppl']}" if T["ppl"] else ""
+
 step_cols = [c for c in df.columns if c.startswith("n_")]          # เรียงตามที่ script จัดไว้
-step_names = {c: STEP_LABELS.get(c[2:], c[2:]) for c in step_cols}
-last_step = step_cols[-1] if step_cols else None
+step_names = {c: STEP_LABELS[lang].get(c[2:], c[2:]) for c in step_cols}
+result = step_cols[-1] if step_cols else None                      # ผลลัพธ์หลัก = step สุดท้าย
+result_name = step_names.get(result, T["result"])
+r_low = result_name if lang == "TH" else result_name.lower()
 
-# ---------------- ตัวกรอง (sidebar) ----------------
-if st.sidebar.button("🔄 ดึงข้อมูลล่าสุด", width="stretch"):
-    load_data.clear()
-    st.rerun()
-st.sidebar.caption(f"ข้อมูลถึงวันที่ {df['date'].max():%d/%m/%Y} · รีเฟรชอัตโนมัติทุก 15 นาที")
-st.sidebar.header("ตัวกรอง")
-view = st.sidebar.radio("ดูแบบ", ["รายวัน", "รายเดือน"], horizontal=True)
+with st.sidebar:
+    st.markdown(f"### {T['filters']}")
+    view_key = st.radio(T["view"], ["daily", "monthly"], horizontal=True,
+                        format_func=lambda k: T[k], key="view")
+    monthly = view_key == "monthly"
+    view = T[view_key]
+    min_d, max_d = df["date"].min().date(), df["date"].max().date()
+    default_start = min_d if monthly else max(min_d, max_d - timedelta(days=29))
+    picked = st.date_input(T["range"], (default_start, max_d), min_value=min_d,
+                           max_value=max_d, key=f"range_{view_key}", format="DD/MM/YYYY")
+    start_d, end_d = picked if isinstance(picked, (list, tuple)) and len(picked) == 2 else (min_d, max_d)
+    sel_camp = st.multiselect(T["campaign"], sorted(df["campaign_name"].unique()),
+                              placeholder=T["all_camp"], key="camp")
+    st.divider()
+    if st.button(T["refresh"], width="stretch"):
+        load_data.clear()
+        st.rerun()
+    st.caption(T["updated"].format(d=f"{max_d:%d/%m/%Y}"))
 
-min_d, max_d = df["date"].min().date(), df["date"].max().date()
-# รายวัน: เริ่มที่ 30 วันล่าสุด / รายเดือน: เริ่มที่ข้อมูลทั้งหมด
-default_start = min_d if view == "รายเดือน" else max(min_d, max_d - timedelta(days=29))
-picked = st.sidebar.date_input("ช่วงวันที่", (default_start, max_d), min_value=min_d,
-                               max_value=max_d, key=f"range_{view}")
-start_d, end_d = (picked if isinstance(picked, (list, tuple)) and len(picked) == 2 else (min_d, max_d))
 
-campaigns = sorted(df["campaign_name"].unique())
-sel_camp = st.sidebar.multiselect("แคมเปญ", campaigns, placeholder="ทุกแคมเปญ")
+def pick(d0, d1):
+    m = (df["date"].dt.date >= d0) & (df["date"].dt.date <= d1)
+    if sel_camp:
+        m &= df["campaign_name"].isin(sel_camp)
+    return df[m]
 
-mask = (df["date"].dt.date >= start_d) & (df["date"].dt.date <= end_d)
-if sel_camp:
-    mask &= df["campaign_name"].isin(sel_camp)
-cur = df[mask]
 
-# ช่วงก่อนหน้า (ความยาวเท่ากัน) ไว้เทียบ
+cur = pick(start_d, end_d)
 span = (end_d - start_d).days + 1
-prev_mask = (df["date"].dt.date >= start_d - timedelta(days=span)) & (df["date"].dt.date < start_d)
-if sel_camp:
-    prev_mask &= df["campaign_name"].isin(sel_camp)
-prev = df[prev_mask]
+prev = pick(start_d - timedelta(days=span), start_d - timedelta(days=1))
 
-# ---------------- หัวข้อ ----------------
-st.title("📊 ผลโฆษณา Meta → เว็บไซต์")
-st.caption(f"ข้อมูล {start_d:%d/%m/%Y} – {end_d:%d/%m/%Y}  ·  เทียบกับ {span} วันก่อนหน้า")
+# ---------------- หัวรายงาน ----------------
+st.markdown(f"""<div class="hero">
+  {f'<img class="logo" src="{LOGO}" alt="Chana Consultant">' if LOGO else '<div class="brand">CHANA<small>CONSULTANT</small></div>'}
+  <h1>{T['title']}</h1>
+  <div class="eyebrow">Ads Performance · Website Quiz Funnel</div>
+  <div class="range">{start_d:%d/%m/%Y} – {end_d:%d/%m/%Y} · {T['compare'].format(n=span)}</div>
+</div>""", unsafe_allow_html=True)
 
 
 # ---------------- KPI ----------------
-def delta(cur_v, prev_v, invert=False):
-    if not prev_v:
-        return None
-    pct = round((cur_v - prev_v) / prev_v * 100)
-    return f"{pct:+d}%" if pct else "0%"
+def kpi(label, value, unit, cur_v, prev_v, lower_is_better=False, neutral=False):
+    if prev_v:
+        pct = round((cur_v - prev_v) / prev_v * 100)
+        if pct == 0:
+            dl = T["same"]
+        else:
+            good = (pct < 0) if lower_is_better else (pct > 0)
+            word = T["up"] if pct > 0 else T["down"]
+            arrow = "▲" if pct > 0 else "▼"
+            cls = "" if neutral else ("up" if good else "down")
+            dl = f'<span class="{cls}">{arrow} {word} {abs(pct)}%</span>'
+    else:
+        dl = T["no_prev"]
+    return (f'<div class="kpi"><div class="lbl">{label}</div>'
+            f'<div class="val">{value}<span class="unit">{unit}</span></div>'
+            f'<div class="dl">{dl}</div></div>')
 
 
-kpis = [("💰 ใช้เงิน", "spend", True), ("👆 คนกดแอด", "link_clicks", False)]
-kpis += [(f"🌐 {step_names[c]}" if i == 0 else f"🎯 {step_names[c]}", c, False) for i, c in enumerate(step_cols)]
-cols = st.columns(len(kpis) + 1)
-for col, (label, field, money) in zip(cols, kpis):
-    v, pv = cur[field].sum(), prev[field].sum()
-    col.metric(label, thb(v) if money else f"{v:,.0f} คน", delta(v, pv),
-               delta_color="off" if money else "normal")
+def ratio(a, b):
+    return a / b if b else 0
 
-if last_step:
-    cpa = safe_div(cur["spend"].sum(), cur[last_step].sum())
-    pcpa = safe_div(prev["spend"].sum(), prev[last_step].sum())
-    cols[-1].metric(f"🏷️ ต้นทุน/คน ({step_names[last_step]})",
-                    thb(cpa) if cpa else "-",
-                    delta(cpa, pcpa) if cpa and pcpa else None,
-                    delta_color="inverse")
 
-st.divider()
+spend, pspend = cur["spend"].sum(), prev["spend"].sum()
+clicks, pclicks = cur["link_clicks"].sum(), prev["link_clicks"].sum()
+res, pres = (cur[result].sum(), prev[result].sum()) if result else (0, 0)
+cpa, pcpa = ratio(spend, res), ratio(pspend, pres)
+cost_label = T["cost_per"].format(r=result_name if lang == "TH" else r_low.rstrip("s"))
+
+tiles = [
+    kpi(T["spend"], f"{spend:,.0f}", T["thb"], spend, pspend, neutral=True),
+    kpi(T["clicks"], f"{clicks:,.0f}", T["ppl"], clicks, pclicks),
+]
+if step_cols:
+    first = step_cols[0]
+    tiles.append(kpi(step_names[first], f"{cur[first].sum():,.0f}", T["ppl"], cur[first].sum(), prev[first].sum()))
+if result and result != step_cols[0]:
+    tiles.append(kpi(result_name, f"{res:,.0f}", T["ppl"], res, pres))
+tiles.append(kpi(cost_label, f"{cpa:,.0f}" if cpa else "-", T["thb"], cpa, pcpa, lower_is_better=True))
+for col, html in zip(st.columns(len(tiles)), tiles):
+    col.markdown(html, unsafe_allow_html=True)
 
 # ---------------- รวมตามวัน / เดือน ----------------
-period = cur["date"].dt.to_period("M").dt.to_timestamp() if view == "รายเดือน" else cur["date"]
-agg = (cur.assign(period=period)
-          .groupby("period")[["spend", "link_clicks"] + step_cols].sum()
-          .sort_index())
+per = cur["date"].dt.to_period("M").dt.to_timestamp() if monthly else cur["date"]
+agg = cur.assign(p=per).groupby("p")[["spend", "link_clicks"] + step_cols].sum().sort_index()
+agg["cpa"] = agg["spend"] / agg[result].replace(0, pd.NA) if result else pd.NA
+if lang == "TH":
+    labels = ([f"{MON[d.month - 1]} {d.year + 543 - 2500}" for d in agg.index] if monthly
+              else [f"{d.day} {MON[d.month - 1]}" for d in agg.index])
+else:
+    labels = ([f"{MON[d.month - 1]} {d.year}" for d in agg.index] if monthly
+              else [f"{MON[d.month - 1]} {d.day}" for d in agg.index])
+unit_word = T["month"] if monthly else T["day"]
 
-# กราฟ: แท่ง = เงิน, เส้น = คนแต่ละ step
-fig = go.Figure()
-fig.add_bar(x=agg.index, y=agg["spend"], name="ใช้เงิน (บาท)", marker_color="#B8C4D6", yaxis="y")
-palette = ["#2563EB", "#16A34A", "#EA580C", "#9333EA", "#DC2626"]
-fig.add_scatter(x=agg.index, y=agg["link_clicks"], name="คนกดแอด", mode="lines+markers",
-                line=dict(color="#64748B", dash="dot"), yaxis="y2")
-for i, c in enumerate(step_cols):
-    fig.add_scatter(x=agg.index, y=agg[c], name=step_names[c], mode="lines+markers",
-                    line=dict(color=palette[i % len(palette)], width=3), yaxis="y2")
-fig.update_layout(
-    title=f"ใช้เงินเท่าไร ได้ผลแค่ไหน ({view})",
-    yaxis=dict(title="บาท", showgrid=False, rangemode="tozero"),
-    yaxis2=dict(title="คน", overlaying="y", side="right", rangemode="tozero"),
-    legend=dict(orientation="h", y=-0.2), height=420, margin=dict(t=60, b=10),
-    hovermode="x unified",
-)
-if view == "รายเดือน":
-    fig.update_xaxes(tickformat="%b %Y", dtick="M1")
-st.plotly_chart(fig, width="stretch")
 
-# ตาราง
-tbl = agg.copy()
-if last_step:
-    tbl["ต้นทุน/คน"] = tbl["spend"] / tbl[last_step].replace(0, pd.NA)
-tbl = tbl.sort_index(ascending=False)                       # ใหม่ -> เก่า (เรียงก่อนแปลงเป็นข้อความ)
-tbl.index = tbl.index.strftime("%b %Y" if view == "รายเดือน" else "%d/%m/%Y")
-tbl = tbl.rename(columns={"spend": "ใช้เงิน", "link_clicks": "คนกดแอด", **step_names})
-tbl.index.name = "เดือน" if view == "รายเดือน" else "วันที่"
+def base_layout(fig, height=280, yfmt=",.0f", ysuffix=""):
+    fig.update_layout(
+        height=height, margin=dict(l=8, r=8, t=8, b=8), plot_bgcolor="white", paper_bgcolor="white",
+        font=dict(family="Inter, Sarabun, sans-serif", color=INK, size=13),
+        showlegend=False, bargap=0.35, barcornerradius=4,
+        hoverlabel=dict(bgcolor="white", bordercolor="#ddd", font=dict(color=INK)),
+    )
+    fig.update_xaxes(showgrid=False, linecolor="#d0d0d0", tickfont=dict(color=MUTED), type="category",
+                     nticks=8 if not monthly else None)
+    fig.update_yaxes(gridcolor=GRID, zeroline=False, tickfont=dict(color=MUTED),
+                     tickformat=yfmt, ticksuffix=ysuffix, rangemode="tozero")
+    return fig
 
-st.subheader(f"ตาราง{view}")
-fmt = {c: "{:,.0f}" for c in tbl.columns}
-fmt["ใช้เงิน"] = "฿{:,.0f}"
-if "ต้นทุน/คน" in tbl:
-    fmt["ต้นทุน/คน"] = lambda v: "-" if pd.isna(v) else f"฿{v:,.0f}"
-st.dataframe(tbl.style.format(fmt), width="stretch")
 
-st.divider()
+def bar_chart(y, name, unit):
+    fig = go.Figure(go.Bar(x=labels, y=y, marker_color=BLUE, name=name,
+                           hovertemplate=f"%{{x}}<br>{name} %{{y:,.0f}} {unit}<extra></extra>"))
+    return base_layout(fig)
 
-# ---------------- รายแอด + funnel ----------------
-left, right = st.container(), st.container()
+
+# แถวกราฟ 3 ตัว: เงิน / ผลลัพธ์ / ต้นทุน  (แยกกราฟ ไม่ใช้แกนคู่)
+st.markdown(f'<div class="sec">{T["trend"].format(v=view)}</div>', unsafe_allow_html=True)
+c1, c2, c3 = st.columns(3)
+with c1:
+    st.markdown(f"### {T['spend_per'].format(u=unit_word)}")
+    st.plotly_chart(bar_chart(agg["spend"], T["spend"], T["thb"]), width="stretch",
+                    config={"displayModeBar": False})
+with c2:
+    st.markdown(f"### {T['res_per'].format(r=result_name, u=unit_word)}")
+    st.plotly_chart(bar_chart(agg[result] if result else agg["link_clicks"], result_name, T["ppl"]),
+                    width="stretch", config={"displayModeBar": False})
+with c3:
+    st.markdown(f"### {cost_label} ({T['thb']})")
+    fig = go.Figure(go.Scatter(
+        x=labels, y=agg["cpa"], mode="lines+markers", line=dict(color=BLUE, width=2),
+        marker=dict(size=8, color=BLUE, line=dict(color="white", width=2)), connectgaps=False,
+        hovertemplate="%{x}<br>" + T["hover_cost"].format(y="%{y:,.0f}") + "<extra></extra>"))
+    st.plotly_chart(base_layout(fig), width="stretch", config={"displayModeBar": False})
+    st.markdown(f'<div class="note">{T["lower"].format(u=unit_word, r=r_low)}</div>',
+                unsafe_allow_html=True)
+
+st.write("")
+
+# ---------------- funnel + รายแอด ----------------
+st.markdown(f'<div class="sec">{T["sec_funnel"]}</div>', unsafe_allow_html=True)
+left, right = st.columns([1, 1])
 
 with left:
-    st.subheader("แอดไหนคุ้มที่สุด")
-    by_ad = cur.groupby(["campaign_name", "ad_name"])[["spend", "link_clicks"] + step_cols].sum()
-    if last_step:
-        by_ad["ต้นทุน/คน"] = by_ad["spend"] / by_ad[last_step].replace(0, pd.NA)
-        by_ad = by_ad.sort_values("ต้นทุน/คน", na_position="last")
-    by_ad = by_ad.reset_index().rename(columns={
-        "campaign_name": "แคมเปญ", "ad_name": "แอด", "spend": "ใช้เงิน",
-        "link_clicks": "คนกดแอด", **step_names})
-    fmt_ad = {c: "{:,.0f}" for c in by_ad.columns if c not in ("แคมเปญ", "แอด")}
-    fmt_ad["ใช้เงิน"] = "฿{:,.0f}"
-    if "ต้นทุน/คน" in by_ad:
-        fmt_ad["ต้นทุน/คน"] = lambda v: "-" if pd.isna(v) else f"฿{v:,.0f}"
-    styled = by_ad.style.format(fmt_ad)
-    if "ต้นทุน/คน" in by_ad and by_ad["ต้นทุน/คน"].notna().any():
-        styled = styled.background_gradient(subset=["ต้นทุน/คน"], cmap="RdYlGn_r")
-    st.dataframe(styled, width="stretch", hide_index=True)
+    st.markdown(f"### {T['funnel_title']}")
+    stages = [T["clicks"]] + [step_names[c] for c in step_cols]
+    vals = [clicks] + [cur[c].sum() for c in step_cols]
+    txt = [f"{v:,.0f}{UNIT_P}" + ("" if i == 0 else f"  ({ratio(v, vals[0]) * 100:.0f}%)")
+           for i, v in enumerate(vals)]
+    fig = go.Figure(go.Bar(
+        y=stages, x=vals, orientation="h", text=txt, textposition="outside", cliponaxis=False,
+        marker_color=[BLUE_LIGHT] + [BLUE] * len(step_cols), textfont=dict(color=INK),
+        hovertemplate="%{y}: %{x:,.0f}" + UNIT_P + "<extra></extra>"))
+    base_layout(fig, height=60 + 52 * len(stages))
+    fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", type="category",
+                     tickfont=dict(color=INK, size=14))
+    fig.update_xaxes(visible=False, type="linear", range=[0, max(vals) * 1.35 if max(vals) else 1])
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    st.markdown(f'<div class="note">{T["funnel_note"]}</div>', unsafe_allow_html=True)
 
 with right:
-    st.subheader("คนหายไปตรงไหน")
-    stages = ["คนกดแอด"] + [step_names[c] for c in step_cols]
-    values = [cur["link_clicks"].sum()] + [cur[c].sum() for c in step_cols]
-    ffig = go.Figure(go.Funnel(y=stages, x=values, textinfo="value+percent initial",
-                               marker=dict(color=["#64748B"] + palette[:len(step_cols)])))
-    ffig.update_layout(height=320, margin=dict(t=10, b=10, l=10, r=10))
-    st.plotly_chart(ffig, width="stretch")
+    st.markdown(f"### {T['by_ad'].format(r=result_name if lang == 'TH' else r_low.rstrip('s'))}")
+    by_ad = cur.groupby("ad_name")[["spend", "link_clicks"] + step_cols].sum()
+    by_ad = by_ad[by_ad["spend"] > 0]
+    if result is not None and not by_ad.empty:
+        by_ad["cpa"] = by_ad["spend"] / by_ad[result].replace(0, pd.NA)
+        has = by_ad.dropna(subset=["cpa"]).sort_values("cpa")
+        none = by_ad[by_ad["cpa"].isna()]
+        fig = go.Figure(go.Bar(
+            y=has.index, x=has["cpa"], orientation="h", marker_color=BLUE,
+            text=[f"{v:,.0f} {T['thb']}" for v in has["cpa"]], textposition="outside", cliponaxis=False,
+            textfont=dict(color=INK),
+            customdata=has[["spend", result]].values,
+            hovertemplate=("%{y}<br>" + T["hover_cost"].format(y="%{x:,.0f}") + "<br>"
+                           + T["hover_spend"].format(s="%{customdata[0]:,.0f}")
+                           + f"<br>{result_name} %{{customdata[1]:,.0f}}{UNIT_P}<extra></extra>")))
+        base_layout(fig, height=60 + 48 * max(len(has), 1))
+        fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", type="category",
+                         tickfont=dict(color=INK))
+        fig.update_xaxes(visible=False, type="linear",
+                         range=[0, has["cpa"].max() * 1.3 if len(has) else 1])
+        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+        msg = T["top_best"]
+        if len(none):
+            msg += " · " + T["no_res"].format(r=r_low) + ", ".join(none.index)
+        st.markdown(f'<div class="note">{msg}</div>', unsafe_allow_html=True)
 
-st.caption("ข้อมูลอัปเดตทุกวันจาก Meta Ads และ funnel บนเว็บ · นับคนไม่ซ้ำต่อวัน "
-           "· 'คนกดแอด' = link clicks จาก Meta")
+st.write("")
+
+# ---------------- ตัวเลขละเอียด ----------------
+st.markdown(f'<div class="sec">{T["sec_detail"]}</div>', unsafe_allow_html=True)
+with st.expander(T["see_period"].format(v=view)):
+    tbl = agg.drop(columns="cpa").copy()
+    tbl[T["col_cpa"]] = agg["cpa"]
+    tbl.index = labels
+    tbl = tbl.iloc[::-1].rename(columns={"spend": T["col_spend"], "link_clicks": T["clicks"], **step_names})
+    tbl.index.name = T["col_period_m"] if monthly else T["col_period_d"]
+    st.dataframe(tbl.style.format("{:,.0f}", na_rep="-"), width="stretch")
+
+with st.expander(T["see_ad"]):
+    t = cur.groupby(["campaign_name", "ad_name"])[["spend", "link_clicks"] + step_cols].sum()
+    if result:
+        t[T["col_cpa"]] = t["spend"] / t[result].replace(0, pd.NA)
+    t = t.reset_index().rename(columns={"campaign_name": T["col_camp"], "ad_name": T["col_ad"],
+                                        "spend": T["col_spend"], "link_clicks": T["clicks"], **step_names})
+    num = [c for c in t.columns if c not in (T["col_camp"], T["col_ad"])]
+    st.dataframe(t.style.format({c: "{:,.0f}" for c in num}, na_rep="-"), width="stretch", hide_index=True)
+
+st.markdown(f'<div class="note">{T["source"]}</div>', unsafe_allow_html=True)
