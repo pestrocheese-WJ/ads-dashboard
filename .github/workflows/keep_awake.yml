@@ -1,0 +1,41 @@
+# เปิดแอป Streamlit ทุก 6 ชั่วโมง เพื่อไม่ให้หลับ (ถ้าหลับอยู่จะกดปุ่มปลุกให้)
+# ตั้งค่า: GitHub repo > Settings > Secrets and variables > Actions > New repository secret
+#          ชื่อ STREAMLIT_APP_URL  ค่า = ลิงก์แอป เช่น https://xxx.streamlit.app
+name: Keep Streamlit awake
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # ทุก 6 ชั่วโมง (เวลา UTC)
+  workflow_dispatch:          # กดรันเองได้จากแท็บ Actions
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Visit app
+        env:
+          APP_URL: ${{ secrets.STREAMLIT_APP_URL }}
+        run: |
+          python - <<'PY'
+          import os
+          from playwright.sync_api import sync_playwright
+          url = os.environ["APP_URL"]
+          with sync_playwright() as p:
+              b = p.chromium.launch()
+              pg = b.new_page()
+              pg.goto(url, timeout=120_000)
+              pg.wait_for_timeout(8_000)
+              btn = pg.get_by_role("button", name="Yes, get this app back up!")
+              if btn.count():
+                  print("App was asleep -> waking up")
+                  btn.click()
+                  pg.wait_for_timeout(60_000)
+              else:
+                  print("App is awake")
+              b.close()
+          PY
