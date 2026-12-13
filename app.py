@@ -104,7 +104,9 @@ st.markdown("""
 html, body, [class*="css"], .stMarkdown, .stDataFrame, button, input, label, p, div {
   font-family: 'Inter', 'Sarabun', sans-serif;
 }
-.stApp { background: #F7F9FC; }
+.stApp { background: #F7F9FC; color: #1A1A1A; color-scheme: light; }
+[data-testid="stSidebar"] label, [data-testid="stSidebar"] p, [data-testid="stWidgetLabel"] p { color: #374151 !important; }
+[data-baseweb="tag"] { background: #0E4C81 !important; }
 .block-container { padding-top: 3.5rem; max-width: 1200px; }
 [data-testid="stHeader"] { background: transparent; height: 0; }
 [data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #E2E8F0; }
@@ -172,8 +174,13 @@ def load_data() -> pd.DataFrame:
     df = df.dropna(subset=["date"])
     for c in ["spend", "impressions", "link_clicks"] + [c for c in df.columns if c.startswith("n_")]:
         df[c] = pd.to_numeric(df[c].astype(str).str.replace(",", ""), errors="coerce").fillna(0)
+    # วันที่มีคนเข้าเว็บแต่แอดไม่ได้ใช้เงิน ชื่อจะว่าง -> เติมจากแถวอื่นของ ad_id เดียวกัน
     for c in ["campaign_name", "ad_name"]:
-        df[c] = df[c].fillna("").replace("", "(unnamed)")
+        df[c] = df[c].fillna("").replace("(ไม่พบใน Meta)", "")
+        if "ad_id" in df:
+            names = df[df[c] != ""].groupby("ad_id")[c].agg(lambda x: x.mode().iat[0])
+            df[c] = df[c].mask(df[c] == "", df["ad_id"].map(names)).fillna("")
+        df[c] = df[c].replace("", "(unnamed)")
     return df
 
 
@@ -315,7 +322,11 @@ def base_layout(fig, height=280, yfmt=",.0f", ysuffix=""):
 def bar_chart(y, name, unit):
     fig = go.Figure(go.Bar(x=labels, y=y, marker_color=BLUE, name=name,
                            hovertemplate=f"%{{x}}<br>{name} %{{y:,.0f}} {unit}<extra></extra>"))
-    return base_layout(fig)
+    base_layout(fig)
+    top = float(pd.to_numeric(y, errors="coerce").max() or 0)
+    if top <= 5:                       # ตัวเลขน้อย ๆ ให้แกนเป็นจำนวนเต็ม ไม่ซ้ำ 0 0 1 1
+        fig.update_yaxes(dtick=1, range=[0, max(top, 1) * 1.15])
+    return fig
 
 
 # แถวกราฟ 3 ตัว: เงิน / ผลลัพธ์ / ต้นทุน  (แยกกราฟ ไม่ใช้แกนคู่)
