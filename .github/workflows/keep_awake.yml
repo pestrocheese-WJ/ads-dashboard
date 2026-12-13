@@ -1,12 +1,9 @@
-# เปิดแอป Streamlit ทุก 6 ชั่วโมง เพื่อไม่ให้หลับ (ถ้าหลับอยู่จะกดปุ่มปลุกให้)
-# ตั้งค่า: GitHub repo > Settings > Secrets and variables > Actions > New repository secret
-#          ชื่อ STREAMLIT_APP_URL  ค่า = ลิงก์แอป เช่น https://xxx.streamlit.app
 name: Keep Streamlit awake
 
 on:
   schedule:
-    - cron: "17 */6 * * *"   # ทุก 6 ชั่วโมง (เวลา UTC)
-  workflow_dispatch:          # กดรันเองได้จากแท็บ Actions
+    - cron: "17 */6 * * *"   # ทุก 6 ชั่วโมง
+  workflow_dispatch:
 
 jobs:
   wake:
