@@ -60,7 +60,8 @@ GRID = "#E9EDF2"
 GOOD = "#008a17"
 BAD = "#d63b3c"
 
-st.set_page_config(page_title="Ads Report · Chana Consultant", layout="wide")
+st.set_page_config(page_title="Ads Report · Chana Consultant", layout="wide",
+                   initial_sidebar_state="collapsed")
 
 
 def logo_data_uri(color="#FFFFFF"):
@@ -81,10 +82,11 @@ html, body, [class*="css"], .stMarkdown, .stDataFrame, button, input, label, p, 
   font-family: 'Inter', 'Sarabun', sans-serif;
 }
 .stApp { background: #F7F9FC; color: #1A1A1A; color-scheme: light; }
-[data-testid="stSidebar"] label, [data-testid="stSidebar"] p, [data-testid="stWidgetLabel"] p { color: #374151 !important; }
+[data-testid="stWidgetLabel"] p { color: #374151 !important; font-weight: 600; }
 [data-baseweb="tag"] { background: #0E4C81 !important; }
 .block-container { padding-top: 3.5rem; max-width: 1200px; }
-[data-testid="stHeader"] { background: transparent; height: 0; }
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"], [data-testid="stExpandSidebarButton"] { display: none; }
 [data-testid="stSidebar"] { background: #ffffff; border-right: 1px solid #E2E8F0; }
 [data-testid="stSidebar"] h3 { font-size: .85rem !important;
   color: #0E4C81 !important; font-weight: 700 !important; }
@@ -118,6 +120,12 @@ h3 { font-weight: 600 !important; font-size: 1rem !important; color: #1A1A1A !im
 .stButton > button:hover { background:#0A1F3D; color:#fff; }
 .stButton > button p, .stButton > button:hover p { color:#fff !important; }
 #MainMenu, footer, [data-testid="stToolbar"] { visibility: hidden; }
+@media (max-width: 640px) {
+  .block-container { padding-left: .8rem !important; padding-right: .8rem !important; padding-top: 2.5rem !important; }
+  .hero { padding: 18px 18px 16px; } .hero h1 { font-size: 1.35rem !important; line-height: 1.3 !important; }
+  .hero .logo { height: 30px; } .hero .eyebrow { font-size: .62rem; } .hero .range { font-size: .8rem; }
+  .kpi .val { font-size: 1.45rem; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -185,23 +193,45 @@ result = step_cols[-1] if step_cols else None                      # ผลล�
 result_name = step_names.get(result, T["result"])
 r_low = result_name.lower()
 
-with st.sidebar:
-    st.markdown(f"### {T['filters']}")
-    view_key = st.radio(T["view"], ["daily", "monthly"], horizontal=True,
+hero_slot = st.empty()                     # หัวรายงาน (เติมหลังรู้ช่วงวันที่)
+
+# ---------------- ตัวกรอง (อยู่บนหน้า ใช้ได้ทั้งคอมและมือถือ) ----------------
+min_d, max_d = df["date"].min().date(), df["date"].max().date()
+PRESETS = ["Last 7 days", "Last 30 days", "This month", "Last month", "All time", "Custom"]
+
+with st.container(border=True):
+    f1, f2, f3, f4 = st.columns([1.1, 1.3, 2, 1], vertical_alignment="bottom")
+    view_key = f1.radio(T["view"], ["daily", "monthly"], horizontal=True,
                         format_func=lambda k: T[k], key="view")
     monthly = view_key == "monthly"
     view = T[view_key]
-    min_d, max_d = df["date"].min().date(), df["date"].max().date()
-    default_start = min_d if monthly else max(min_d, max_d - timedelta(days=29))
-    picked = st.date_input(T["range"], (default_start, max_d), min_value=min_d,
-                           max_value=max_d, key=f"range_{view_key}", format="DD/MM/YYYY")
-    start_d, end_d = picked if isinstance(picked, (list, tuple)) and len(picked) == 2 else (min_d, max_d)
-    sel_camp = st.multiselect(T["campaign"], sorted(df["campaign_name"].unique()),
+    preset = f2.selectbox(T["range"], PRESETS, index=4 if monthly else 1, key=f"preset_{view_key}")
+    sel_camp = f3.multiselect(T["campaign"], sorted(df["campaign_name"].unique()),
                               placeholder=T["all_camp"], key="camp")
-    st.divider()
-    if st.button(T["refresh"], width="stretch"):
+    if f4.button(T["refresh"], width="stretch"):
         load_data.clear()
         st.rerun()
+
+    first_this = max_d.replace(day=1)
+    last_prev = first_this - timedelta(days=1)
+    ranges = {
+        "Last 7 days": (max_d - timedelta(days=6), max_d),
+        "Last 30 days": (max_d - timedelta(days=29), max_d),
+        "This month": (first_this, max_d),
+        "Last month": (last_prev.replace(day=1), last_prev),
+        "All time": (min_d, max_d),
+    }
+    if preset == "Custom":                 # วันเริ่ม/วันจบแยกกัน แตะง่ายบนมือถือ
+        d1, d2 = st.columns(2)
+        start_d = d1.date_input("From", max(min_d, max_d - timedelta(days=29)), min_value=min_d,
+                                max_value=max_d, format="DD/MM/YYYY", key="from")
+        end_d = d2.date_input("To", max_d, min_value=min_d, max_value=max_d,
+                              format="DD/MM/YYYY", key="to")
+        if end_d < start_d:
+            start_d, end_d = end_d, start_d
+    else:
+        start_d, end_d = ranges[preset]
+    start_d, end_d = max(start_d, min_d), min(end_d, max_d)
     st.caption(T["updated"].format(d=f"{max_d:%d/%m/%Y}"))
 
 
@@ -217,7 +247,7 @@ span = (end_d - start_d).days + 1
 prev = pick(start_d - timedelta(days=span), start_d - timedelta(days=1))
 
 # ---------------- หัวรายงาน ----------------
-st.markdown(f"""<div class="hero">
+hero_slot.markdown(f"""<div class="hero">
   {f'<img class="logo" src="{LOGO}" alt="Chana Consultant">' if LOGO else '<div class="brand">CHANA<small>CONSULTANT</small></div>'}
   <h1>{T['title']}</h1>
   <div class="eyebrow">Ads Performance · Website Quiz Funnel</div>
