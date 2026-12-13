@@ -16,15 +16,12 @@ import streamlit as st
 # ---------------- ตั้งค่า ----------------
 TAB = "Ads_x_Funnel"
 
-# ภาษาเริ่มต้น: "EN" หรือ "TH" (ผู้ชมสลับได้ที่แถบซ้าย)
-DEFAULT_LANG = "EN"
+LANG = "EN"
 
 # ชื่อของแต่ละ step (step ใหม่ที่ไม่มีในนี้จะแสดงชื่อเดิม)
 STEP_LABELS = {
     "EN": {"visit": "Site visits", "start": "Quiz starts", "answered": "Quiz answers",
            "complete": "Quiz completes", "lead": "Leads"},
-    "TH": {"visit": "เข้าเว็บ", "start": "เริ่มทำ Quiz", "answered": "ตอบ Quiz",
-           "complete": "ทำ Quiz เสร็จ", "lead": "ฝากข้อมูล"},
 }
 
 TEXT = {
@@ -48,30 +45,9 @@ TEXT = {
                "(people per step, unique per day)",
         result="Result", unknown="(unnamed)",
     ),
-    "TH": dict(
-        filters="ตัวกรอง", view="ดูแบบ", daily="รายวัน", monthly="รายเดือน", range="ช่วงวันที่",
-        campaign="แคมเปญ", all_camp="ทุกแคมเปญ", refresh="โหลดข้อมูลล่าสุด",
-        updated="ข้อมูลถึง {d} · อัปเดตอัตโนมัติทุก 15 นาที",
-        title="รายงานผลโฆษณา Meta", compare="เทียบกับ {n} วันก่อนหน้า",
-        same="เท่าเดิม", up="เพิ่มขึ้น", down="ลดลง", no_prev="ไม่มีข้อมูลช่วงก่อน",
-        spend="ใช้เงินไป", clicks="คนกดแอด", thb="บาท", ppl="คน", cost_per="ต้นทุนต่อคน{r}",
-        trend="แนวโน้ม{v}", spend_per="ใช้เงินต่อ{u} (บาท)", res_per="คน{r}ต่อ{u}",
-        cpa_title="ต้นทุนต่อคน{r} (บาท)", lower="ยิ่งต่ำยิ่งดี · จุดที่หายไป = {u}นั้นยังไม่มีคน{r}",
-        day="วัน", month="เดือน", sec_funnel="Funnel และความคุ้มค่าของแต่ละแอด",
-        funnel_title="จากคนกดแอด เหลือกี่คนในแต่ละขั้น", funnel_note="% = เทียบกับจำนวนคนกดแอด",
-        by_ad="ต้นทุนต่อคน{r} แยกตามแอด", top_best="บนสุด = คุ้มที่สุด",
-        no_res="แอดที่ใช้เงินแต่ยังไม่มีคน{r}: ", sec_detail="ตัวเลขละเอียด",
-        see_period="ดูตัวเลข{v}", see_ad="ดูตัวเลขแยกตามแอด", col_period_d="วันที่", col_period_m="เดือน",
-        col_spend="ใช้เงิน (บาท)", col_cpa="ต้นทุนต่อคน", col_camp="แคมเปญ", col_ad="แอด",
-        hover_cost="ต้นทุน {y} บาท/คน", hover_spend="ใช้เงิน {s} บาท",
-        source="ที่มา: Meta Ads (ใช้เงิน, คนกดแอด) และระบบเก็บข้อมูลบนเว็บ "
-               "(จำนวนคนแต่ละขั้น นับคนไม่ซ้ำต่อวัน)",
-        result="ผลลัพธ์", unknown="(ไม่ทราบชื่อ)",
-    ),
 }
 MONTHS = {
     "EN": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
-    "TH": ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."],
 }
 
 # สีตามแบรนด์ Chana Consultant (navy) + เทา
@@ -140,6 +116,7 @@ h3 { font-weight: 600 !important; font-size: 1rem !important; color: #1A1A1A !im
 .stButton > button { background:#0E4C81; color:#fff; border:none; border-radius:3px; font-weight:600;
   font-size:.85rem; }
 .stButton > button:hover { background:#0A1F3D; color:#fff; }
+.stButton > button p, .stButton > button:hover p { color:#fff !important; }
 #MainMenu, footer, [data-testid="stToolbar"] { visibility: hidden; }
 </style>
 """, unsafe_allow_html=True)
@@ -197,9 +174,7 @@ if df.empty:
 
 
 # ---------------- ภาษา + ตัวกรอง ----------------
-with st.sidebar:
-    lang = st.segmented_control("Language", ["EN", "TH"], default=DEFAULT_LANG,
-                                label_visibility="collapsed") or DEFAULT_LANG
+lang = LANG
 T = TEXT[lang]
 MON = MONTHS[lang]
 UNIT_P = f" {T['ppl']}" if T["ppl"] else ""
@@ -208,7 +183,7 @@ step_cols = [c for c in df.columns if c.startswith("n_")]          # เรี�
 step_names = {c: STEP_LABELS[lang].get(c[2:], c[2:]) for c in step_cols}
 result = step_cols[-1] if step_cols else None                      # ผลลัพธ์หลัก = step สุดท้าย
 result_name = step_names.get(result, T["result"])
-r_low = result_name if lang == "TH" else result_name.lower()
+r_low = result_name.lower()
 
 with st.sidebar:
     st.markdown(f"### {T['filters']}")
@@ -277,7 +252,7 @@ spend, pspend = cur["spend"].sum(), prev["spend"].sum()
 clicks, pclicks = cur["link_clicks"].sum(), prev["link_clicks"].sum()
 res, pres = (cur[result].sum(), prev[result].sum()) if result else (0, 0)
 cpa, pcpa = ratio(spend, res), ratio(pspend, pres)
-cost_label = T["cost_per"].format(r=result_name if lang == "TH" else r_low.rstrip("s"))
+cost_label = T["cost_per"].format(r=r_low.rstrip("s"))
 
 tiles = [
     kpi(T["spend"], f"{spend:,.0f}", T["thb"], spend, pspend, neutral=True),
@@ -296,12 +271,8 @@ for col, html in zip(st.columns(len(tiles)), tiles):
 per = cur["date"].dt.to_period("M").dt.to_timestamp() if monthly else cur["date"]
 agg = cur.assign(p=per).groupby("p")[["spend", "link_clicks"] + step_cols].sum().sort_index()
 agg["cpa"] = agg["spend"] / agg[result].replace(0, pd.NA) if result else pd.NA
-if lang == "TH":
-    labels = ([f"{MON[d.month - 1]} {d.year + 543 - 2500}" for d in agg.index] if monthly
-              else [f"{d.day} {MON[d.month - 1]}" for d in agg.index])
-else:
-    labels = ([f"{MON[d.month - 1]} {d.year}" for d in agg.index] if monthly
-              else [f"{MON[d.month - 1]} {d.day}" for d in agg.index])
+labels = ([f"{MON[d.month - 1]} {d.year}" for d in agg.index] if monthly
+          else [f"{MON[d.month - 1]} {d.day}" for d in agg.index])
 unit_word = T["month"] if monthly else T["day"]
 
 
@@ -374,26 +345,27 @@ with left:
     st.markdown(f'<div class="note">{T["funnel_note"]}</div>', unsafe_allow_html=True)
 
 with right:
-    st.markdown(f"### {T['by_ad'].format(r=result_name if lang == 'TH' else r_low.rstrip('s'))}")
+    st.markdown(f"### {T['by_ad'].format(r=r_low.rstrip('s'))}")
     by_ad = cur.groupby("ad_name")[["spend", "link_clicks"] + step_cols].sum()
     by_ad = by_ad[by_ad["spend"] > 0]
     if result is not None and not by_ad.empty:
         by_ad["cpa"] = by_ad["spend"] / by_ad[result].replace(0, pd.NA)
         has = by_ad.dropna(subset=["cpa"]).sort_values("cpa")
         none = by_ad[by_ad["cpa"].isna()]
+        short = [n if len(n) <= 26 else n[:25].rstrip() + "…" for n in has.index]
         fig = go.Figure(go.Bar(
-            y=has.index, x=has["cpa"], orientation="h", marker_color=BLUE,
+            y=short, x=has["cpa"], orientation="h", marker_color=BLUE, hovertext=list(has.index),
             text=[f"{v:,.0f} {T['thb']}" for v in has["cpa"]], textposition="outside", cliponaxis=False,
             textfont=dict(color=INK),
             customdata=has[["spend", result]].values,
-            hovertemplate=("%{y}<br>" + T["hover_cost"].format(y="%{x:,.0f}") + "<br>"
+            hovertemplate=("%{hovertext}<br>" + T["hover_cost"].format(y="%{x:,.0f}") + "<br>"
                            + T["hover_spend"].format(s="%{customdata[0]:,.0f}")
                            + f"<br>{result_name} %{{customdata[1]:,.0f}}{UNIT_P}<extra></extra>")))
         base_layout(fig, height=60 + 48 * max(len(has), 1))
         fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", type="category",
                          tickfont=dict(color=INK))
         fig.update_xaxes(visible=False, type="linear",
-                         range=[0, has["cpa"].max() * 1.3 if len(has) else 1])
+                         range=[0, has["cpa"].max() * 1.45 if len(has) else 1])
         st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
         msg = T["top_best"]
         if len(none):
