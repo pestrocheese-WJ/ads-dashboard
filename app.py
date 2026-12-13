@@ -120,6 +120,30 @@ h3 { font-weight: 600 !important; font-size: 1rem !important; color: #1A1A1A !im
 .stButton > button:hover { background:#0A1F3D; color:#fff; }
 .stButton > button p, .stButton > button:hover p { color:#fff !important; }
 #MainMenu, footer, [data-testid="stToolbar"] { visibility: hidden; }
+
+/* บังคับธีมสว่าง แม้มือถือเปิด dark mode หรือยังไม่มี .streamlit/config.toml */
+[data-testid="stRadioOption"] p { color: #1A1A1A !important; }
+[data-testid="stRadioOption"] > div > div:first-child { background-color: #fff !important; border: 2px solid #9AA8B8 !important; }
+[data-testid="stRadioOption"][data-selected="true"] > div > div:first-child { background-color: #0E4C81 !important; border-color: #0E4C81 !important; }
+[data-testid="stRadioOption"][data-selected="true"] > div > div:first-child > div { background-color: #fff !important; }
+:is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stDateInput"]) [role="group"],
+:is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stDateInput"]) input {
+  background-color: #fff !important; color: #1A1A1A !important; -webkit-text-fill-color: #1A1A1A !important;
+  border-color: #D5DCE5 !important; }
+:is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stDateInput"]) svg { color: #6B7280 !important; }
+[role="listbox"], [role="option"], [role="dialog"], [role="grid"], [role="grid"] *, [data-testid="stPopover"] {
+  background-color: #fff !important; color: #1A1A1A !important; }
+[role="option"][data-focused="true"], [role="option"]:hover, [role="option"][aria-selected="true"] { background-color: #EEF2F7 !important; }
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary p { color: #1A1A1A !important; }
+[data-testid="stExpander"] details { background: #fff !important; border-color: #E2E8F0 !important; }
+[data-testid="stExpander"] summary, [data-testid="stExpander"] summary:hover, [data-testid="stExpander"] details[open] > summary { background: #fff !important; }
+[data-testid="stExpander"] summary svg { color: #6B7280 !important; }
+[data-testid="stTable"] { overflow-x: auto; }
+[data-testid="stTable"] table { background: #fff !important; color: #1A1A1A !important; font-size: .85rem; width: 100%; }
+[data-testid="stTable"] th { background: #EEF2F7 !important; color: #0A1F3D !important; font-weight: 600; }
+[data-testid="stTable"] td, [data-testid="stTable"] th { border-color: #E2E8F0 !important; }
+[data-testid="stTable"] td { text-align: right; }
+[data-testid="stVerticalBlockBorderWrapper"] { background: #fff; border-color: #E2E8F0 !important; }
 @media (max-width: 640px) {
   .block-container { padding-left: .8rem !important; padding-right: .8rem !important; padding-top: 2.5rem !important; }
   .hero { padding: 18px 18px 16px; } .hero h1 { font-size: 1.35rem !important; line-height: 1.3 !important; }
@@ -419,7 +443,7 @@ with st.expander(T["see_period"].format(v=view)):
     tbl.index = labels
     tbl = tbl.iloc[::-1].rename(columns={"spend": T["col_spend"], "link_clicks": T["clicks"], **step_names})
     tbl.index.name = T["col_period_m"] if monthly else T["col_period_d"]
-    st.dataframe(tbl.style.format("{:,.0f}", na_rep="-"), width="stretch")
+    st.table(tbl.style.format("{:,.0f}", na_rep="-"))
 
 with st.expander(T["see_ad"]):
     t = cur.groupby(["campaign_name", "ad_name"])[["spend", "link_clicks"] + step_cols].sum()
@@ -428,6 +452,6 @@ with st.expander(T["see_ad"]):
     t = t.reset_index().rename(columns={"campaign_name": T["col_camp"], "ad_name": T["col_ad"],
                                         "spend": T["col_spend"], "link_clicks": T["clicks"], **step_names})
     num = [c for c in t.columns if c not in (T["col_camp"], T["col_ad"])]
-    st.dataframe(t.style.format({c: "{:,.0f}" for c in num}, na_rep="-"), width="stretch", hide_index=True)
+    st.table(t.style.format({c: "{:,.0f}" for c in num}, na_rep="-").hide(axis="index"))
 
 st.markdown(f'<div class="note">{T["source"]}</div>', unsafe_allow_html=True)
