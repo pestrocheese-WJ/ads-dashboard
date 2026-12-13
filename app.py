@@ -331,12 +331,19 @@ with left:
     st.markdown(f"### {T['funnel_title']}")
     stages = [T["clicks"]] + [step_names[c] for c in step_cols]
     vals = [clicks] + [cur[c].sum() for c in step_cols]
-    txt = [f"{v:,.0f}{UNIT_P}" + ("" if i == 0 else f"  ({ratio(v, vals[0]) * 100:.0f}%)")
+    def pct(x):                        # ทศนิยมตามขนาด: 79% / 4.5% / 0.45%
+        x *= 100
+        return f"{x:.0f}%" if x >= 10 else (f"{x:.1f}%" if x >= 1 else f"{x:.2f}%")
+
+    txt = [f"{v:,.0f}{UNIT_P}" + ("" if i == 0 else f"  ({pct(ratio(v, vals[0]))})")
            for i, v in enumerate(vals)]
+    step_rate = ["" if i == 0 else f"<br>{pct(ratio(v, vals[i - 1]))} of {stages[i - 1].lower()}"
+                 for i, v in enumerate(vals)]
     fig = go.Figure(go.Bar(
         y=stages, x=vals, orientation="h", text=txt, textposition="outside", cliponaxis=False,
         marker_color=[BLUE_LIGHT] + [BLUE] * len(step_cols), textfont=dict(color=INK),
-        hovertemplate="%{y}: %{x:,.0f}" + UNIT_P + "<extra></extra>"))
+        customdata=step_rate,
+        hovertemplate="%{y}: %{x:,.0f}" + UNIT_P + "%{customdata}<extra></extra>"))
     base_layout(fig, height=60 + 52 * len(stages))
     fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", type="category",
                      tickfont=dict(color=INK, size=14))
