@@ -2,7 +2,7 @@ name: Keep Streamlit awake
 
 on:
   schedule:
-    - cron: "17 */6 * * *"   # ทุก 6 ชั่วโมง
+    - cron: "17 * * * *"   # ทุกชั่วโมง (GitHub อาจข้ามบางรอบ จึงตั้งถี่ไว้)
   workflow_dispatch:
 
 jobs:
@@ -19,20 +19,36 @@ jobs:
           APP_URL: ${{ secrets.STREAMLIT_APP_URL }}
         run: |
           python - <<'PY'
-          import os
+          import os, sys
           from playwright.sync_api import sync_playwright
-          url = os.environ["APP_URL"]
+          url = os.environ.get("APP_URL", "").strip()
+          if not url:
+              sys.exit("STREAMLIT_APP_URL secret is empty")
           with sync_playwright() as p:
               b = p.chromium.launch()
               pg = b.new_page()
               pg.goto(url, timeout=120_000)
-              pg.wait_for_timeout(8_000)
-              btn = pg.get_by_role("button", name="Yes, get this app back up!")
-              if btn.count():
-                  print("App was asleep -> waking up")
-                  btn.click()
-                  pg.wait_for_timeout(60_000)
-              else:
-                  print("App is awake")
+              pg.wait_for_timeout(10_000)
+              clicked = False
+              for f in pg.frames:                      # ปุ่มปลุกอาจอยู่ใน iframe
+                  btn = f.get_by_role("button", name="Yes, get this app back up!")
+                  if btn.count():
+                      print("App was asleep -> waking up")
+                      btn.first.click()
+                      clicked = True
+                      break
+              if clicked:
+                  pg.wait_for_timeout(90_000)          # รอแอปบูต
+                  pg.reload(timeout=120_000)
+              ok = False
+              for _ in range(12):                      # รอจนเห็นหน้าแอปจริง
+                  if any(f.locator('[data-testid="stApp"]').count() for f in pg.frames):
+                      ok = True
+                      break
+                  pg.wait_for_timeout(10_000)
+              pg.wait_for_timeout(45_000)              # เปิดค้างไว้ให้นับเป็นการใช้งาน
+              print("App loaded" if ok else "App did not load")
               b.close()
+              if not ok:
+                  sys.exit(1)
           PY
