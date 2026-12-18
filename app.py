@@ -15,6 +15,7 @@ import streamlit as st
 
 # ---------------- ตั้งค่า ----------------
 TAB = "Ads_x_Funnel"
+WEBINAR_TAB = "Webinar_x_Ads"
 
 LANG = "EN"
 
@@ -30,7 +31,7 @@ TEXT = {
         campaign="Campaign", all_camp="All campaigns", refresh="Refresh data",
         updated="Data through {d} · auto-refreshes every 15 min",
         title="Meta Ads Performance Report", compare="vs. previous {n} days",
-        same="No change", up="Up", down="Down", no_prev="No prior-period data",
+        same="No change", up="Up", down="Down", no_prev="Not enough history to compare",
         spend="Ad spend", clicks="Ad clicks", thb="THB", ppl="", cost_per="Cost per {r}",
         trend="{v} trend", spend_per="Spend per {u} (THB)", res_per="{r} per {u}",
         cpa_title="Cost per {r} (THB)", lower="Lower is better · gaps = no {r} that {u}",
@@ -165,18 +166,35 @@ REPORT_SHEET_ID = _secret("REPORT_SHEET_ID", "ใส่_ID_ชีตรายง
 
 
 # ---------------- โหลดข้อมูล ----------------
-@st.cache_data(ttl=900)  # รีเฟรชทุก 15 นาที
-def load_data() -> pd.DataFrame:
+def read_tab(tab: str) -> pd.DataFrame:
     sa = _secret("gcp_service_account")
     if sa:
         import gspread  # แบบปลอดภัย: service account
         gc = gspread.service_account_from_dict(dict(sa))
-        rows = gc.open_by_key(REPORT_SHEET_ID).worksheet(TAB).get_all_values()
-        df = pd.DataFrame(rows[1:], columns=rows[0])
-    else:  # แบบง่าย: ชีตแชร์ "ทุกคนที่มีลิงก์ดูได้"
-        url = (f"https://docs.google.com/spreadsheets/d/{REPORT_SHEET_ID}"
-               f"/gviz/tq?tqx=out:csv&sheet={quote(TAB)}")
-        df = pd.read_csv(url, dtype=str)
+        rows = gc.open_by_key(REPORT_SHEET_ID).worksheet(tab).get_all_values()
+        return pd.DataFrame(rows[1:], columns=rows[0])
+    url = (f"https://docs.google.com/spreadsheets/d/{REPORT_SHEET_ID}"   # แบบง่าย: แชร์ลิงก์ดูได้
+           f"/gviz/tq?tqx=out:csv&sheet={quote(tab)}")
+    return pd.read_csv(url, dtype=str)
+
+
+@st.cache_data(ttl=900)  # รีเฟรชทุก 15 นาที
+def load_webinar() -> pd.DataFrame:
+    w = read_tab(WEBINAR_TAB)
+    w.columns = [c.strip() for c in w.columns]
+    w["date"] = pd.to_datetime(w["date"], errors="coerce")
+    w = w.dropna(subset=["date"])
+    for c in ["spend", "impressions", "link_clicks", "registrations", "paid", "revenue"]:
+        w[c] = pd.to_numeric(w[c].astype(str).str.replace(",", ""), errors="coerce").fillna(0)
+    for c in ["campaign_name", "ad_name", "ad_id"]:
+        w[c] = w[c].fillna("").astype(str)
+    w["from_ads"] = w["ad_id"].str.strip() != ""
+    return w
+
+
+@st.cache_data(ttl=900)  # รีเฟรชทุก 15 นาที
+def load_data() -> pd.DataFrame:
+    df = read_tab(TAB)
 
     df.columns = [c.strip() for c in df.columns]
     df["date"] = pd.to_datetime(df["date"], errors="coerce")
@@ -192,6 +210,168 @@ def load_data() -> pd.DataFrame:
         df[c] = df[c].replace("", "(unnamed)")
     return df
 
+
+# ---------------- หน้า Webinar ----------------
+def render_webinar():
+    M = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    try:
+        w = load_webinar()
+    except Exception as e:  # noqa: BLE001
+        st.error("Could not load the Webinar_x_Ads tab. Run dailySync in Apps Script first.")
+        st.caption(str(e))
+        return
+    if w.empty:
+        st.warning("No webinar data yet.")
+        return
+
+    hero = st.empty()
+    min_d, max_d = w["date"].min().date(), w["date"].max().date()
+    presets = ["Last 7 days", "Last 30 days", "This month", "Last month", "All time", "Custom"]
+    with st.container(border=True):
+        f1, f2, f3 = st.columns([1.1, 1.3, 1], vertical_alignment="bottom")
+        monthly = f1.radio("View", ["Daily", "Monthly"], horizontal=True, key="w_view") == "Monthly"
+        preset = f2.selectbox("Date range", presets, index=4, key="w_preset")
+        if f3.button("Refresh data", width="stretch", key="w_refresh"):
+            load_webinar.clear()
+            st.rerun()
+        first_this = max_d.replace(day=1)
+        last_prev = first_this - timedelta(days=1)
+        rng = {"Last 7 days": (max_d - timedelta(days=6), max_d),
+               "Last 30 days": (max_d - timedelta(days=29), max_d),
+               "This month": (first_this, max_d),
+               "Last month": (last_prev.replace(day=1), last_prev),
+               "All time": (min_d, max_d)}
+        if preset == "Custom":
+            d1, d2 = st.columns(2)
+            s_d = d1.date_input("From", min_d, min_value=min_d, max_value=max_d, format="DD/MM/YYYY", key="w_from")
+            e_d = d2.date_input("To", max_d, min_value=min_d, max_value=max_d, format="DD/MM/YYYY", key="w_to")
+            s_d, e_d = min(s_d, e_d), max(s_d, e_d)
+        else:
+            s_d, e_d = rng[preset]
+        s_d, e_d = max(s_d, min_d), min(e_d, max_d)
+        st.caption(f"Data through {max_d:%d/%m/%Y} · auto-refreshes every 15 min")
+
+    hero.markdown(f"""<div class="hero">
+      {f'<img class="logo" src="{LOGO}" alt="Chana Consultant">' if LOGO else '<div class="brand">CHANA<small>CONSULTANT</small></div>'}
+      <h1>Webinar Sales Report</h1>
+      <div class="eyebrow">Meta Ads · Registrations · Payments</div>
+      <div class="range">{s_d:%d/%m/%Y} – {e_d:%d/%m/%Y}</div>
+    </div>""", unsafe_allow_html=True)
+
+    cur = w[(w["date"].dt.date >= s_d) & (w["date"].dt.date <= e_d)]
+    ads = cur[cur["from_ads"]]
+    spend, clicks = cur["spend"].sum(), cur["link_clicks"].sum()
+    reg_all, paid_all, rev_all = cur["registrations"].sum(), cur["paid"].sum(), cur["revenue"].sum()
+    reg_ads, paid_ads, rev_ads = ads["registrations"].sum(), ads["paid"].sum(), ads["revenue"].sum()
+
+    def tile(label, val, unit="", sub=""):
+        return (f'<div class="kpi"><div class="lbl">{label}</div>'
+                f'<div class="val">{val}<span class="unit">{unit}</span></div>'
+                f'<div class="dl">{sub or "&nbsp;"}</div></div>')
+
+    def money(x):
+        return f"{x:,.0f}"
+
+    def per(a, b):
+        return money(a / b) if b else "-"
+
+    row1 = [
+        tile("Ad spend", money(spend), "THB"),
+        tile("Ad clicks", money(clicks)),
+        tile("Registrations", money(reg_all), "", f"{money(reg_ads)} from ads"),
+        tile("Paid", money(paid_all), "", f"{money(paid_ads)} from ads"),
+    ]
+    row2 = [
+        tile("Revenue", money(rev_all), "THB", f"{money(rev_ads)} THB from ads"),
+        tile("Cost per registration", per(spend, reg_ads), "THB", "ads only"),
+        tile("Cost per sale", per(spend, paid_ads), "THB", "ads only"),
+        tile("ROAS", f"{rev_ads / spend:.2f}x" if spend else "-", "", "revenue from ads ÷ spend"),
+    ]
+    for r in (row1, row2):
+        for col, html in zip(st.columns(4), r):
+            col.markdown(html, unsafe_allow_html=True)
+        st.write("")
+
+    # แนวโน้ม
+    per_ = cur["date"].dt.to_period("M").dt.to_timestamp() if monthly else cur["date"]
+    agg = cur.assign(p=per_).groupby("p")[["spend", "link_clicks", "registrations", "paid", "revenue"]].sum().sort_index()
+    labels = ([f"{M[d.month - 1]} {d.year}" for d in agg.index] if monthly
+              else [f"{M[d.month - 1]} {d.day}" for d in agg.index])
+
+    def bars(y, name, unit):
+        fig = go.Figure(go.Bar(x=labels, y=y, marker_color=BLUE,
+                               hovertemplate=f"%{{x}}<br>{name} %{{y:,.0f}} {unit}<extra></extra>"))
+        fig.update_layout(height=260, margin=dict(l=8, r=8, t=8, b=8), plot_bgcolor="white",
+                          paper_bgcolor="white", showlegend=False, bargap=0.35, barcornerradius=4,
+                          font=dict(family="Inter, Sarabun, sans-serif", color=INK, size=13))
+        fig.update_xaxes(showgrid=False, type="category", tickfont=dict(color=MUTED))
+        top = float(y.max() or 0)
+        fig.update_yaxes(gridcolor=GRID, zeroline=False, tickformat=",.0f", tickfont=dict(color=MUTED),
+                         rangemode="tozero", **({"dtick": 1, "range": [0, max(top, 1) * 1.15]} if top <= 5 else {}))
+        return fig
+
+    unit_word = "month" if monthly else "day"
+    st.markdown(f'<div class="sec">{"Monthly" if monthly else "Daily"} trend</div>', unsafe_allow_html=True)
+    c1, c2, c3 = st.columns(3)
+    for col, (field, title, unit) in zip((c1, c2, c3), [
+            ("spend", f"Spend per {unit_word} (THB)", "THB"),
+            ("registrations", f"Registrations per {unit_word}", ""),
+            ("revenue", f"Revenue per {unit_word} (THB)", "THB")]):
+        with col:
+            st.markdown(f"### {title}")
+            st.plotly_chart(bars(agg[field], title, unit), width="stretch", config={"displayModeBar": False})
+
+    # funnel (เฉพาะที่มาจากแอด)
+    st.markdown('<div class="sec">Funnel from ads</div>', unsafe_allow_html=True)
+    stages, vals = ["Ad clicks", "Registrations", "Paid"], [clicks, reg_ads, paid_ads]
+
+    def pct(x):
+        x *= 100
+        return f"{x:.0f}%" if x >= 10 else (f"{x:.1f}%" if x >= 1 else f"{x:.2f}%")
+
+    txt = [f"{v:,.0f}" + ("" if i == 0 else f"  ({pct(v / vals[0]) if vals[0] else '-'})") for i, v in enumerate(vals)]
+    fig = go.Figure(go.Bar(y=stages, x=vals, orientation="h", text=txt, textposition="outside",
+                           cliponaxis=False, marker_color=[BLUE_LIGHT, BLUE, BLUE], textfont=dict(color=INK),
+                           hovertemplate="%{y}: %{x:,.0f}<extra></extra>"))
+    fig.update_layout(height=230, margin=dict(l=8, r=8, t=8, b=8), plot_bgcolor="white", paper_bgcolor="white",
+                      showlegend=False, barcornerradius=4, font=dict(family="Inter, Sarabun, sans-serif", color=INK, size=13))
+    fig.update_yaxes(autorange="reversed", tickfont=dict(color=INK, size=14))
+    fig.update_xaxes(visible=False, range=[0, max(vals) * 1.35 if max(vals) else 1])
+    st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+    if reg_all > reg_ads:
+        st.markdown(f'<div class="note">{money(reg_all - reg_ads)} registration(s) could not be linked to an ad '
+                    '(no ad ID in the "ที่มา" column, or came from another channel).</div>', unsafe_allow_html=True)
+
+    # ตาราง
+    st.markdown('<div class="sec">Detailed figures</div>', unsafe_allow_html=True)
+    with st.expander("Figures by ad"):
+        t = cur.groupby(["campaign_name", "ad_name"])[["spend", "link_clicks", "registrations", "paid", "revenue"]].sum()
+        t["Cost per registration"] = t["spend"] / t["registrations"].replace(0, pd.NA)
+        t["Cost per sale"] = t["spend"] / t["paid"].replace(0, pd.NA)
+        t = t.reset_index().rename(columns={"campaign_name": "Campaign", "ad_name": "Ad", "spend": "Spend (THB)",
+                                            "link_clicks": "Ad clicks", "registrations": "Registrations",
+                                            "paid": "Paid", "revenue": "Revenue (THB)"})
+        num = [c for c in t.columns if c not in ("Campaign", "Ad")]
+        st.table(t.style.format({c: "{:,.0f}" for c in num}, na_rep="-").hide(axis="index"))
+    with st.expander(f"{'Monthly' if monthly else 'Daily'} figures"):
+        tb = agg.copy()
+        tb.index = labels
+        tb = tb.iloc[::-1].rename(columns={"spend": "Spend (THB)", "link_clicks": "Ad clicks",
+                                           "registrations": "Registrations", "paid": "Paid", "revenue": "Revenue (THB)"})
+        tb.index.name = "Month" if monthly else "Date"
+        st.table(tb.style.format("{:,.0f}"))
+    st.markdown('<div class="note">Source: Meta Ads (webinar campaigns) and the USF registration sheet. '
+                'Paid = status "ชำระแล้ว". Revenue uses the Stripe amount, or the listed price if empty.</div>',
+                unsafe_allow_html=True)
+
+
+# ---------------- เลือกรายงาน ----------------
+PAGE = st.segmented_control("Report", ["Assessment", "Webinar"], default="Assessment",
+                            key="page", label_visibility="collapsed") or "Assessment"
+
+if PAGE == "Webinar":
+    render_webinar()
+    st.stop()
 
 try:
     df = load_data()
@@ -268,19 +448,27 @@ def pick(d0, d1):
 
 cur = pick(start_d, end_d)
 span = (end_d - start_d).days + 1
-prev = pick(start_d - timedelta(days=span), start_d - timedelta(days=1))
+prev_start = start_d - timedelta(days=span)
+prev = pick(prev_start, start_d - timedelta(days=1))
+# เทียบช่วงก่อนได้เฉพาะเมื่อมีข้อมูลเว็บครบทั้งช่วงก่อนหน้า (funnel เริ่มเก็บทีหลัง Meta)
+_has_web = df[[c for c in df.columns if c.startswith("n_")]].sum(axis=1) > 0 if any(
+    c.startswith("n_") for c in df.columns) else df["link_clicks"] > 0
+data_start = df.loc[_has_web, "date"].min().date() if _has_web.any() else min_d
+can_compare = prev_start >= data_start
 
 # ---------------- หัวรายงาน ----------------
 hero_slot.markdown(f"""<div class="hero">
   {f'<img class="logo" src="{LOGO}" alt="Chana Consultant">' if LOGO else '<div class="brand">CHANA<small>CONSULTANT</small></div>'}
   <h1>{T['title']}</h1>
   <div class="eyebrow">Ads Performance · Website Quiz Funnel</div>
-  <div class="range">{start_d:%d/%m/%Y} – {end_d:%d/%m/%Y} · {T['compare'].format(n=span)}</div>
+  <div class="range">{start_d:%d/%m/%Y} – {end_d:%d/%m/%Y}{(" · " + T['compare'].format(n=span)) if can_compare else ""}</div>
 </div>""", unsafe_allow_html=True)
 
 
 # ---------------- KPI ----------------
 def kpi(label, value, unit, cur_v, prev_v, lower_is_better=False, neutral=False):
+    if not can_compare:
+        prev_v = None
     if prev_v:
         pct = round((cur_v - prev_v) / prev_v * 100)
         if pct == 0:
