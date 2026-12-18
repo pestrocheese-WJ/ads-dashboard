@@ -221,7 +221,17 @@ def render_webinar():
         st.caption(str(e))
         return
     if w.empty:
-        st.warning("No webinar data yet.")
+        st.markdown(f"""<div class="hero">
+          {f'<img class="logo" src="{LOGO}" alt="Chana Consultant">' if LOGO else ''}
+          <h1>Webinar Sales Report</h1>
+          <div class="eyebrow">Meta Ads · Registrations · Payments</div>
+        </div>""", unsafe_allow_html=True)
+        st.info("Nothing to show yet: the webinar ads have no recorded spend, and there are no real "
+                "registrations (test entries are excluded). Figures will appear automatically within "
+                "an hour of the first ad spend or registration.")
+        if st.button("Refresh data", key="w_refresh_empty"):
+            load_webinar.clear()
+            st.rerun()
         return
 
     hero = st.empty()
@@ -281,11 +291,18 @@ def render_webinar():
         tile("Registrations", money(reg_all), "", f"{money(reg_ads)} from ads"),
         tile("Paid", money(paid_all), "", f"{money(paid_ads)} from ads"),
     ]
+    # ยังผูกกับแอดไม่ได้ (ไม่มี ad ID) -> ใช้ยอดรวมทั้งหมดแทน และบอกไว้ใต้ตัวเลข
+    blended = (reg_ads + paid_ads) == 0 and (reg_all + paid_all) > 0
+    r_base, p_base, v_base = (reg_all, paid_all, rev_all) if blended else (reg_ads, paid_ads, rev_ads)
+    note = "all registrations (no ad ID yet)" if blended else "ads only"
     row2 = [
         tile("Revenue", money(rev_all), "THB", f"{money(rev_ads)} THB from ads"),
-        tile("Cost per registration", per(spend, reg_ads), "THB", "ads only"),
-        tile("Cost per sale", per(spend, paid_ads), "THB", "ads only"),
-        tile("ROAS", f"{rev_ads / spend:.2f}x" if spend else "-", "", "revenue from ads ÷ spend"),
+        tile("Cost per registration", per(spend, r_base), "THB" if spend and r_base else "",
+             note if spend else "no ad spend yet"),
+        tile("Cost per sale", per(spend, p_base), "THB" if spend and p_base else "",
+             (note if p_base else "no paid sales yet") if spend else "no ad spend yet"),
+        tile("ROAS", f"{v_base / spend:.2f}x" if spend and v_base else "-", "",
+             ("revenue ÷ spend" + (" (all sales)" if blended else " (from ads)")) if spend else "no ad spend yet"),
     ]
     for r in (row1, row2):
         for col, html in zip(st.columns(4), r):
