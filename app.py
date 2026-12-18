@@ -220,19 +220,13 @@ def render_webinar():
         st.error("Could not load the Webinar_x_Ads tab. Run dailySync in Apps Script first.")
         st.caption(str(e))
         return
-    if w.empty:
-        st.markdown(f"""<div class="hero">
-          {f'<img class="logo" src="{LOGO}" alt="Chana Consultant">' if LOGO else ''}
-          <h1>Webinar Sales Report</h1>
-          <div class="eyebrow">Meta Ads · Registrations · Payments</div>
-        </div>""", unsafe_allow_html=True)
-        st.info("Nothing to show yet: the webinar ads have no recorded spend, and there are no real "
-                "registrations (test entries are excluded). Figures will appear automatically within "
-                "an hour of the first ad spend or registration.")
-        if st.button("Refresh data", key="w_refresh_empty"):
-            load_webinar.clear()
-            st.rerun()
-        return
+    empty = w.empty
+    if empty:   # ยังไม่มีข้อมูล -> แสดงโครงหน้า (skeleton) ด้วยค่า 0 ช่วง 30 วันล่าสุด
+        days = pd.date_range(pd.Timestamp.now(tz="Asia/Bangkok").normalize().tz_localize(None)
+                             - pd.Timedelta(days=29), periods=30)
+        w = pd.DataFrame({"date": days, "campaign_name": "", "ad_name": "", "ad_id": "",
+                          "spend": 0.0, "impressions": 0.0, "link_clicks": 0.0,
+                          "registrations": 0.0, "paid": 0.0, "revenue": 0.0, "from_ads": False})
 
     hero = st.empty()
     min_d, max_d = w["date"].min().date(), w["date"].max().date()
@@ -260,6 +254,9 @@ def render_webinar():
             s_d, e_d = rng[preset]
         s_d, e_d = max(s_d, min_d), min(e_d, max_d)
         st.caption(f"Data through {max_d:%d/%m/%Y} · auto-refreshes every 15 min")
+    if empty:
+        st.info("No data yet: the webinar ads have no recorded spend and there are no real registrations "
+                "(test entries are excluded). Figures will fill in automatically.")
 
     hero.markdown(f"""<div class="hero">
       {f'<img class="logo" src="{LOGO}" alt="Chana Consultant">' if LOGO else '<div class="brand">CHANA<small>CONSULTANT</small></div>'}
