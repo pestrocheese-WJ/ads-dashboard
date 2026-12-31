@@ -305,9 +305,12 @@ def render_webinar():
         tile("Cost per registration", per(spend, r_base), "THB" if spend and r_base else "",
              note if spend else "no ad spend yet"),
         tile("Cost per sale", per(spend, p_base), "THB" if spend and p_base else "",
-             (note if p_base else "no paid sales yet") if spend else "no ad spend yet"),
+             (note if p_base else ("no sales linked to ads yet" if paid_all else "no paid sales yet"))
+             if spend else "no ad spend yet"),
         tile("ROAS", f"{v_base / spend:.2f}x" if spend and v_base else "-", "",
-             ("revenue ÷ spend" + (" (all sales)" if blended else " (from ads)")) if spend else "no ad spend yet"),
+             (("revenue ÷ spend" + (" (all sales)" if blended else " (from ads)")) if v_base
+              else ("no sales linked to ads yet" if paid_all else "no revenue yet"))
+             if spend else "no ad spend yet"),
     ]
     m_pur, m_val = cur["meta_purchases"].sum(), cur["meta_purchase_value"].sum()
     row3 = [
