@@ -290,36 +290,23 @@ def render_webinar():
     def per(a, b):
         return money(a / b) if b else "-"
 
+    m_pur, m_val = cur["meta_purchases"].sum(), cur["meta_purchase_value"].sum()
+    # ยอดขายจริงมาจากชีต USF / ผลงานของแอดใช้ตัวเลขของ Meta (Pixel) ซึ่งตรงกับ Ads Manager
     row1 = [
         tile("Ad spend", money(spend), "THB"),
         tile("Ad clicks", money(clicks)),
-        tile("Registrations", money(reg_all), "", f"{money(reg_ads)} from ads"),
-        tile("Paid", money(paid_all), "", f"{money(paid_ads)} from ads"),
+        tile("Registrations", money(reg_all), "", "from the USF sheet"),
+        tile("Paid / Revenue", money(paid_all), "", f"{money(rev_all)} THB · from the USF sheet"),
     ]
-    # ยังผูกกับแอดไม่ได้ (ไม่มี ad ID) -> ใช้ยอดรวมทั้งหมดแทน และบอกไว้ใต้ตัวเลข
-    blended = (reg_ads + paid_ads) == 0 and (reg_all + paid_all) > 0
-    r_base, p_base, v_base = (reg_all, paid_all, rev_all) if blended else (reg_ads, paid_ads, rev_ads)
-    note = "all registrations (no ad ID yet)" if blended else "ads only"
     row2 = [
-        tile("Revenue", money(rev_all), "THB", f"{money(rev_ads)} THB from ads"),
-        tile("Cost per registration", per(spend, r_base), "THB" if spend and r_base else "",
-             note if spend else "no ad spend yet"),
-        tile("Cost per sale", per(spend, p_base), "THB" if spend and p_base else "",
-             (note if p_base else ("no sales linked to ads yet" if paid_all else "no paid sales yet"))
-             if spend else "no ad spend yet"),
-        tile("ROAS", f"{v_base / spend:.2f}x" if spend and v_base else "-", "",
-             (("revenue ÷ spend" + (" (all sales)" if blended else " (from ads)")) if v_base
-              else ("no sales linked to ads yet" if paid_all else "no revenue yet"))
-             if spend else "no ad spend yet"),
+        tile("Purchases from ads", money(m_pur), "", "reported by Meta Pixel"),
+        tile("Purchase value from ads", money(m_val), "THB", "reported by Meta Pixel"),
+        tile("Cost per purchase", per(spend, m_pur), "THB" if spend and m_pur else "",
+             "matches Ads Manager" if spend else "no ad spend yet"),
+        tile("ROAS", f"{m_val / spend:.2f}x" if spend and m_val else "-", "",
+             "purchase value ÷ ad spend" if spend else "no ad spend yet"),
     ]
-    m_pur, m_val = cur["meta_purchases"].sum(), cur["meta_purchase_value"].sum()
-    row3 = [
-        tile("Purchases (Meta)", money(m_pur), "", "website purchases reported by Meta Pixel"),
-        tile("Purchase value (Meta)", money(m_val), "THB", "reported by Meta Pixel"),
-        tile("Cost per purchase (Meta)", per(spend, m_pur), "THB" if spend and m_pur else "", "matches Ads Manager"),
-        tile("ROAS (Meta)", f"{m_val / spend:.2f}x" if spend and m_val else "-", "", "purchase value ÷ spend"),
-    ]
-    for r in (row1, row2, row3):
+    for r in (row1, row2):
         for col, html in zip(st.columns(4), r):
             col.markdown(html, unsafe_allow_html=True)
         st.write("")
@@ -354,8 +341,8 @@ def render_webinar():
             st.plotly_chart(bars(agg[field], title, unit), width="stretch", config={"displayModeBar": False})
 
     # funnel (เฉพาะที่มาจากแอด)
-    st.markdown('<div class="sec">Funnel from ads</div>', unsafe_allow_html=True)
-    stages, vals = ["Ad clicks", "Registrations", "Paid"], [clicks, reg_ads, paid_ads]
+    st.markdown('<div class="sec">Funnel</div>', unsafe_allow_html=True)
+    stages, vals = ["Ad clicks", "Registrations", "Purchases (Meta)"], [clicks, reg_all, m_pur]
 
     def pct(x):
         x *= 100
@@ -370,9 +357,8 @@ def render_webinar():
     fig.update_yaxes(autorange="reversed", tickfont=dict(color=INK, size=14))
     fig.update_xaxes(visible=False, range=[0, max(vals) * 1.35 if max(vals) else 1])
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-    if reg_all > reg_ads:
-        st.markdown(f'<div class="note">{money(reg_all - reg_ads)} registration(s) could not be linked to an ad '
-                    '(no ad ID in the "ที่มา" column, or came from another channel).</div>', unsafe_allow_html=True)
+    st.markdown('<div class="note">Registrations come from the USF sheet (all channels). '
+                'Purchases are those Meta attributes to the ads.</div>', unsafe_allow_html=True)
 
     # ตาราง
     st.markdown('<div class="sec">Detailed figures</div>', unsafe_allow_html=True)
