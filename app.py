@@ -267,7 +267,7 @@ def render_webinar():
     hero.markdown(f"""<div class="hero">
       {f'<img class="logo" src="{LOGO}" alt="Chana Consultant">' if LOGO else '<div class="brand">CHANA<small>CONSULTANT</small></div>'}
       <h1>Webinar / USF Sales Report</h1>
-      <div class="eyebrow">Meta Ads · Registrations · Payments</div>
+      <div class="eyebrow">Results from Meta Ads only</div>
       <div class="range">{s_d:%d/%m/%Y} – {e_d:%d/%m/%Y}</div>
     </div>""", unsafe_allow_html=True)
 
@@ -291,20 +291,21 @@ def render_webinar():
         return money(a / b) if b else "-"
 
     m_pur, m_val = cur["meta_purchases"].sum(), cur["meta_purchase_value"].sum()
-    # ยอดขายจริงมาจากชีต USF / ผลงานของแอดใช้ตัวเลขของ Meta (Pixel) ซึ่งตรงกับ Ads Manager
+    # แสดงเฉพาะผลที่มาจากแอด: คนสมัคร = แถวใน USF ที่มี ad ID / การซื้อ + ยอดขาย = Meta Pixel
     row1 = [
         tile("Ad spend", money(spend), "THB"),
         tile("Ad clicks", money(clicks)),
-        tile("Registrations", money(reg_all), "", "from the USF sheet"),
-        tile("Paid / Revenue", money(paid_all), "", f"{money(rev_all)} THB · from the USF sheet"),
+        tile("Registrations from ads", money(reg_ads), "", "USF sign-ups with an ad ID"),
+        tile("Purchases from ads", money(m_pur), "", "reported by Meta Pixel"),
     ]
     row2 = [
-        tile("Purchases from ads", money(m_pur), "", "reported by Meta Pixel"),
-        tile("Purchase value from ads", money(m_val), "THB", "reported by Meta Pixel"),
+        tile("Revenue from ads", money(m_val), "THB", "reported by Meta Pixel"),
+        tile("Cost per registration", per(spend, reg_ads), "THB" if spend and reg_ads else "",
+             "ad spend ÷ registrations from ads" if spend else "no ad spend yet"),
         tile("Cost per purchase", per(spend, m_pur), "THB" if spend and m_pur else "",
              "matches Ads Manager" if spend else "no ad spend yet"),
         tile("ROAS", f"{m_val / spend:.2f}x" if spend and m_val else "-", "",
-             "purchase value ÷ ad spend" if spend else "no ad spend yet"),
+             "revenue from ads ÷ ad spend" if spend else "no ad spend yet"),
     ]
     for r in (row1, row2):
         for col, html in zip(st.columns(4), r):
@@ -313,7 +314,9 @@ def render_webinar():
 
     # แนวโน้ม
     per_ = cur["date"].dt.to_period("M").dt.to_timestamp() if monthly else cur["date"]
-    agg = cur.assign(p=per_).groupby("p")[["spend", "link_clicks", "registrations", "paid", "revenue"]].sum().sort_index()
+    agg = (cur.assign(p=per_, reg_ads=cur["registrations"].where(cur["from_ads"], 0))
+              .groupby("p")[["spend", "link_clicks", "reg_ads", "meta_purchases", "meta_purchase_value"]]
+              .sum().sort_index())
     labels = ([f"{M[d.month - 1]} {d.year}" for d in agg.index] if monthly
               else [f"{M[d.month - 1]} {d.day}" for d in agg.index])
 
@@ -334,15 +337,15 @@ def render_webinar():
     c1, c2, c3 = st.columns(3)
     for col, (field, title, unit) in zip((c1, c2, c3), [
             ("spend", f"Spend per {unit_word} (THB)", "THB"),
-            ("registrations", f"Registrations per {unit_word}", ""),
-            ("revenue", f"Revenue per {unit_word} (THB)", "THB")]):
+            ("reg_ads", f"Registrations from ads per {unit_word}", ""),
+            ("meta_purchase_value", f"Revenue from ads per {unit_word} (THB)", "THB")]):
         with col:
             st.markdown(f"### {title}")
             st.plotly_chart(bars(agg[field], title, unit), width="stretch", config={"displayModeBar": False})
 
     # funnel (เฉพาะที่มาจากแอด)
     st.markdown('<div class="sec">Funnel</div>', unsafe_allow_html=True)
-    stages, vals = ["Ad clicks", "Registrations", "Purchases (Meta)"], [clicks, reg_all, m_pur]
+    stages, vals = ["Ad clicks", "Registrations from ads", "Purchases from ads"], [clicks, reg_ads, m_pur]
 
     def pct(x):
         x *= 100
@@ -357,32 +360,35 @@ def render_webinar():
     fig.update_yaxes(autorange="reversed", tickfont=dict(color=INK, size=14))
     fig.update_xaxes(visible=False, range=[0, max(vals) * 1.35 if max(vals) else 1])
     st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
-    st.markdown('<div class="note">Registrations come from the USF sheet (all channels). '
-                'Purchases are those Meta attributes to the ads.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="note">Registrations from ads = USF sign-ups that carry an ad ID. '
+                'Purchases and revenue from ads = as reported by Meta Pixel.</div>', unsafe_allow_html=True)
 
     # ตาราง
     st.markdown('<div class="sec">Detailed figures</div>', unsafe_allow_html=True)
     with st.expander("Figures by ad"):
-        t = cur.groupby(["campaign_name", "ad_name"])[["spend", "link_clicks", "registrations", "paid", "revenue",
-                                                       "meta_purchases", "meta_purchase_value"]].sum()
-        t["Cost per registration"] = t["spend"] / t["registrations"].replace(0, pd.NA)
-        t["Cost per sale"] = t["spend"] / t["paid"].replace(0, pd.NA)
+        t = cur[cur["from_ads"]].groupby(["campaign_name", "ad_name"])[
+            ["spend", "link_clicks", "registrations", "meta_purchases", "meta_purchase_value"]].sum()
+        t["Cost per purchase"] = t["spend"] / t["meta_purchases"].replace(0, pd.NA)
+        t["ROAS"] = t["meta_purchase_value"] / t["spend"].replace(0, pd.NA)
         t = t.reset_index().rename(columns={"campaign_name": "Campaign", "ad_name": "Ad", "spend": "Spend (THB)",
                                             "link_clicks": "Ad clicks", "registrations": "Registrations",
-                                            "paid": "Paid", "revenue": "Revenue (THB)",
-                                            "meta_purchases": "Purchases (Meta)",
-                                            "meta_purchase_value": "Purchase value (Meta)"})
-        num = [c for c in t.columns if c not in ("Campaign", "Ad")]
-        st.table(t.style.format({c: "{:,.0f}" for c in num}, na_rep="-").hide(axis="index"))
+                                            "meta_purchases": "Purchases",
+                                            "meta_purchase_value": "Revenue (THB)"})
+        num = [c for c in t.columns if c not in ("Campaign", "Ad", "ROAS")]
+        fmt_t = {c: "{:,.0f}" for c in num}
+        fmt_t["ROAS"] = lambda v: "-" if pd.isna(v) else f"{v:.2f}x"
+        st.table(t.style.format(fmt_t, na_rep="-").hide(axis="index"))
     with st.expander(f"{'Monthly' if monthly else 'Daily'} figures"):
         tb = agg.copy()
         tb.index = labels
         tb = tb.iloc[::-1].rename(columns={"spend": "Spend (THB)", "link_clicks": "Ad clicks",
-                                           "registrations": "Registrations", "paid": "Paid", "revenue": "Revenue (THB)"})
+                                           "reg_ads": "Registrations", "meta_purchases": "Purchases",
+                                           "meta_purchase_value": "Revenue (THB)"})
         tb.index.name = "Month" if monthly else "Date"
         st.table(tb.style.format("{:,.0f}"))
-    st.markdown('<div class="note">Source: Meta Ads (webinar / USF campaigns, excluding [SOL]) and the USF registration sheet. '
-                'Paid = status "ชำระแล้ว". Revenue uses the Stripe amount, or the listed price if empty.</div>',
+    st.markdown('<div class="note">Source: Meta Ads (webinar / USF campaigns, excluding [SOL]). '
+                'Registrations from ads come from USF sign-ups that carry an ad ID; '
+                'purchases and revenue are as reported by Meta Pixel. Sales from other channels are not included.</div>',
                 unsafe_allow_html=True)
 
 
