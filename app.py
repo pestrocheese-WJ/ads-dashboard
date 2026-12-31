@@ -184,7 +184,10 @@ def load_webinar() -> pd.DataFrame:
     w.columns = [c.strip() for c in w.columns]
     w["date"] = pd.to_datetime(w["date"], errors="coerce")
     w = w.dropna(subset=["date"])
-    for c in ["spend", "impressions", "link_clicks", "registrations", "paid", "revenue"]:
+    for c in ["spend", "impressions", "link_clicks", "registrations", "paid", "revenue",
+              "meta_purchases", "meta_purchase_value"]:
+        if c not in w:
+            w[c] = 0
         w[c] = pd.to_numeric(w[c].astype(str).str.replace(",", ""), errors="coerce").fillna(0)
     for c in ["campaign_name", "ad_name", "ad_id"]:
         w[c] = w[c].fillna("").astype(str)
@@ -226,16 +229,19 @@ def render_webinar():
                              - pd.Timedelta(days=29), periods=30)
         w = pd.DataFrame({"date": days, "campaign_name": "", "ad_name": "", "ad_id": "",
                           "spend": 0.0, "impressions": 0.0, "link_clicks": 0.0,
-                          "registrations": 0.0, "paid": 0.0, "revenue": 0.0, "from_ads": False})
+                          "registrations": 0.0, "paid": 0.0, "revenue": 0.0,
+                          "meta_purchases": 0.0, "meta_purchase_value": 0.0, "from_ads": False})
 
     hero = st.empty()
     min_d, max_d = w["date"].min().date(), w["date"].max().date()
     presets = ["Last 7 days", "Last 30 days", "This month", "Last month", "All time", "Custom"]
     with st.container(border=True):
-        f1, f2, f3 = st.columns([1.1, 1.3, 1], vertical_alignment="bottom")
+        f1, f2, f3, f4 = st.columns([1.1, 1.3, 2, 1], vertical_alignment="bottom")
         monthly = f1.radio("View", ["Daily", "Monthly"], horizontal=True, key="w_view") == "Monthly"
         preset = f2.selectbox("Date range", presets, index=4, key="w_preset")
-        if f3.button("Refresh data", width="stretch", key="w_refresh"):
+        camp_opts = sorted(c for c in w["campaign_name"].unique() if c and c != "(not from ads)")
+        sel_camp = f3.multiselect("Campaign", camp_opts, placeholder="All campaigns", key="w_camp")
+        if f4.button("Refresh data", width="stretch", key="w_refresh"):
             load_webinar.clear()
             st.rerun()
         first_this = max_d.replace(day=1)
@@ -260,12 +266,14 @@ def render_webinar():
 
     hero.markdown(f"""<div class="hero">
       {f'<img class="logo" src="{LOGO}" alt="Chana Consultant">' if LOGO else '<div class="brand">CHANA<small>CONSULTANT</small></div>'}
-      <h1>Webinar Sales Report</h1>
+      <h1>Webinar / USF Sales Report</h1>
       <div class="eyebrow">Meta Ads · Registrations · Payments</div>
       <div class="range">{s_d:%d/%m/%Y} – {e_d:%d/%m/%Y}</div>
     </div>""", unsafe_allow_html=True)
 
     cur = w[(w["date"].dt.date >= s_d) & (w["date"].dt.date <= e_d)]
+    if sel_camp:   # เลือกแคมเปญ = นับเฉพาะคนที่ผูกกับแคมเปญนั้นได้ (ไม่รวมกลุ่มที่ไม่ทราบแอด)
+        cur = cur[cur["campaign_name"].isin(sel_camp)]
     ads = cur[cur["from_ads"]]
     spend, clicks = cur["spend"].sum(), cur["link_clicks"].sum()
     reg_all, paid_all, rev_all = cur["registrations"].sum(), cur["paid"].sum(), cur["revenue"].sum()
@@ -301,7 +309,14 @@ def render_webinar():
         tile("ROAS", f"{v_base / spend:.2f}x" if spend and v_base else "-", "",
              ("revenue ÷ spend" + (" (all sales)" if blended else " (from ads)")) if spend else "no ad spend yet"),
     ]
-    for r in (row1, row2):
+    m_pur, m_val = cur["meta_purchases"].sum(), cur["meta_purchase_value"].sum()
+    row3 = [
+        tile("Purchases (Meta)", money(m_pur), "", "website purchases reported by Meta Pixel"),
+        tile("Purchase value (Meta)", money(m_val), "THB", "reported by Meta Pixel"),
+        tile("Cost per purchase (Meta)", per(spend, m_pur), "THB" if spend and m_pur else "", "matches Ads Manager"),
+        tile("ROAS (Meta)", f"{m_val / spend:.2f}x" if spend and m_val else "-", "", "purchase value ÷ spend"),
+    ]
+    for r in (row1, row2, row3):
         for col, html in zip(st.columns(4), r):
             col.markdown(html, unsafe_allow_html=True)
         st.write("")
@@ -359,12 +374,15 @@ def render_webinar():
     # ตาราง
     st.markdown('<div class="sec">Detailed figures</div>', unsafe_allow_html=True)
     with st.expander("Figures by ad"):
-        t = cur.groupby(["campaign_name", "ad_name"])[["spend", "link_clicks", "registrations", "paid", "revenue"]].sum()
+        t = cur.groupby(["campaign_name", "ad_name"])[["spend", "link_clicks", "registrations", "paid", "revenue",
+                                                       "meta_purchases", "meta_purchase_value"]].sum()
         t["Cost per registration"] = t["spend"] / t["registrations"].replace(0, pd.NA)
         t["Cost per sale"] = t["spend"] / t["paid"].replace(0, pd.NA)
         t = t.reset_index().rename(columns={"campaign_name": "Campaign", "ad_name": "Ad", "spend": "Spend (THB)",
                                             "link_clicks": "Ad clicks", "registrations": "Registrations",
-                                            "paid": "Paid", "revenue": "Revenue (THB)"})
+                                            "paid": "Paid", "revenue": "Revenue (THB)",
+                                            "meta_purchases": "Purchases (Meta)",
+                                            "meta_purchase_value": "Purchase value (Meta)"})
         num = [c for c in t.columns if c not in ("Campaign", "Ad")]
         st.table(t.style.format({c: "{:,.0f}" for c in num}, na_rep="-").hide(axis="index"))
     with st.expander(f"{'Monthly' if monthly else 'Daily'} figures"):
@@ -374,7 +392,7 @@ def render_webinar():
                                            "registrations": "Registrations", "paid": "Paid", "revenue": "Revenue (THB)"})
         tb.index.name = "Month" if monthly else "Date"
         st.table(tb.style.format("{:,.0f}"))
-    st.markdown('<div class="note">Source: Meta Ads (webinar campaigns) and the USF registration sheet. '
+    st.markdown('<div class="note">Source: Meta Ads (webinar / USF campaigns, excluding [SOL]) and the USF registration sheet. '
                 'Paid = status "ชำระแล้ว". Revenue uses the Stripe amount, or the listed price if empty.</div>',
                 unsafe_allow_html=True)
 
